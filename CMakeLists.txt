@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(libcube
+    VERSION 2.0.0
+    DESCRIPTION "Cube 2.0 application library"
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "" FORCE)
+endif()
+
+option(LIBCUBE_BUILD_TESTS    "Build unit tests"          ON)
+option(LIBCUBE_BUILD_EXAMPLES "Build example apps"        ON)
+option(LIBCUBE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+
+# Vendored header-only deps, exposed as SYSTEM includes so their own code does
+# not trip our -Werror warning set.
+add_library(cube_third_party INTERFACE)
+target_include_directories(cube_third_party SYSTEM INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+
+add_library(cube_warnings INTERFACE)
+target_compile_options(cube_warnings INTERFACE
+    -Wall -Wextra -Wpedantic
+    -Wshadow -Wnon-virtual-dtor -Wcast-align -Wunused
+    -Woverloaded-virtual -Wconversion -Wsign-conversion
+    -Wnull-dereference -Wdouble-promotion -Wformat=2
+)
+if(LIBCUBE_WARNINGS_AS_ERRORS)
+    target_compile_options(cube_warnings INTERFACE -Werror)
+endif()
+
+# ── Library ──────────────────────────────────────────────────────────────────
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+
+add_library(cube SHARED
+    src/Version.cpp
+    src/Color.cpp
+    src/Font.cpp
+    src/Screen.cpp
+    src/CubeApp.cpp
+    src/Params.cpp
+    src/ParamStore.cpp
+    src/Run.cpp
+    src/sensors/StubSensors.cpp
+    src/frontend/Frontend.cpp
+    src/frontend/Pack.cpp
+    src/backend/SdlBackend.cpp
+    src/control/Codec.cpp
+)
+target_include_directories(cube PRIVATE src)
+target_link_libraries(cube PRIVATE PkgConfig::SDL2 cube_third_party)
+
+if(UNIX AND NOT APPLE)
+    target_sources(cube PRIVATE
+        src/control/SeqpacketConn.cpp
+        src/control/BufferPool.cpp
+        src/control/ControlPlaneClient.cpp
+        src/control/Journal.cpp
+        src/backend/LocalBackend.cpp
+    )
+    pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
+    if(SYSTEMD_FOUND)
+        target_compile_definitions(cube PRIVATE LIBCUBE_HAVE_SYSTEMD)
+        target_link_libraries(cube PRIVATE PkgConfig::SYSTEMD)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(cube PRIVATE Threads::Threads)
+endif()
+add_library(cube::cube ALIAS cube)
+
+set_target_properties(cube PROPERTIES
+    SOVERSION 2
+    VERSION   2.0.0
+    POSITION_INDEPENDENT_CODE ON
+)
+
+target_include_directories(cube
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(cube PRIVATE cube_warnings)
+
+# ── pkg-config ───────────────────────────────────────────────────────────────
+configure_file(cube.pc.in ${CMAKE_CURRENT_BINARY_DIR}/cube.pc @ONLY)
+
+# ── Install ──────────────────────────────────────────────────────────────────
+include(GNUInstallDirs)
+install(TARGETS cube
+    LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME  DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(DIRECTORY include/cube
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cube.pc
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)
+
+# ── Tests ────────────────────────────────────────────────────────────────────
+if(LIBCUBE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(LIBCUBE_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()

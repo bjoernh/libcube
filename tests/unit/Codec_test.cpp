@@ -1,0 +1,195 @@
+#include "control/Codec.h"
+
+#include <nlohmann/json.hpp>
+
+#include <gtest/gtest.h>
+
+#include <variant>
+
+namespace {
+
+using nlohmann::json;
+namespace codec = cube::detail::codec;
+
+// ── Request encoders ────────────────────────────────────────────────────────
+
+TEST(Codec, encodeHelloMatchesProto) {
+    const json j = json::parse(codec::encodeHello(1, "1.0"));
+    EXPECT_EQ(j.at("cmd"), "hello");
+    EXPECT_EQ(j.at("id"), 1U);
+    EXPECT_EQ(j.at("protocol_version"), "1.0");
+}
+
+TEST(Codec, encodeRegisterLocalOmitsToken) {
+    const json j = json::parse(codec::encodeRegister(2, "snake", "local", std::nullopt));
+    EXPECT_EQ(j.at("cmd"), "register");
+    EXPECT_EQ(j.at("id"), 2U);
+    EXPECT_EQ(j.at("name"), "snake");
+    EXPECT_EQ(j.at("mode"), "local");
+    EXPECT_FALSE(j.contains("session_token"));
+}
+
+TEST(Codec, encodeRegisterRemoteCarriesToken) {
+    const json j = json::parse(codec::encodeRegister(3, "snake", "remote", "deadbeef"));
+    EXPECT_EQ(j.at("mode"), "remote");
+    EXPECT_EQ(j.at("session_token"), "deadbeef");
+}
+
+TEST(Codec, encodeBufferRegisterMatchesProto) {
+    const json j = json::parse(codec::encodeBufferRegister(4, 7, 384, 64, 768, 49152));
+    EXPECT_EQ(j.at("cmd"), "buffer.register");
+    EXPECT_EQ(j.at("id"), 4U);
+    EXPECT_EQ(j.at("buffer_id"), 7U);
+    EXPECT_EQ(j.at("format"), "RGB565");
+    EXPECT_EQ(j.at("width"), 384U);
+    EXPECT_EQ(j.at("height"), 64U);
+    EXPECT_EQ(j.at("stride"), 768U);
+    EXPECT_EQ(j.at("size"), 49152U);
+}
+
+TEST(Codec, encodePresentMatchesProto) {
+    const json j = json::parse(codec::encodePresent(5, 1234, 2));
+    EXPECT_EQ(j.at("cmd"), "present");
+    EXPECT_EQ(j.at("id"), 5U);
+    EXPECT_EQ(j.at("seq"), 1234U);
+    EXPECT_EQ(j.at("buffer_id"), 2U);
+    EXPECT_FALSE(j.contains("damage"));  // v1 always full-frame
+}
+
+TEST(Codec, encodeDescribeAndGetAll) {
+    const json d = json::parse(codec::encodeDescribe(6, "rainbow"));
+    EXPECT_EQ(d.at("cmd"), "describe");
+    EXPECT_EQ(d.at("app"), "rainbow");
+    const json g = json::parse(codec::encodeGetAll(7, "rainbow"));
+    EXPECT_EQ(g.at("cmd"), "get-all");
+    EXPECT_EQ(g.at("app"), "rainbow");
+}
+
+// ── Response decode ─────────────────────────────────────────────────────────
+
+TEST(Codec, decodeOkResponse) {
+    auto in = codec::decode(R"({"id":2,"ok":true})");
+    ASSERT_TRUE(in.has_value());
+    ASSERT_TRUE(std::holds_alternative<cube::detail::WireResponse>(in.value()));
+    const auto& r = std::get<cube::detail::WireResponse>(in.value());
+    EXPECT_EQ(r.id, 2U);
+    EXPECT_TRUE(r.ok);
+}
+
+TEST(Codec, decodeErrorResponseCarriesCode) {
+    auto in = codec::decode(
+        R"({"id":6,"ok":false,"error":{"code":"EUNKNOWN","message":"not impl"}})");
+    ASSERT_TRUE(in.has_value());
+    const auto& r = std::get<cube::detail::WireResponse>(in.value());
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error_code, "EUNKNOWN");
+    EXPECT_EQ(r.error_message, "not impl");
+}
+
+TEST(Codec, decodeOkResponseWithResult) {
+    auto in = codec::decode(R"({"id":7,"ok":true,"result":{"apps":["a","b"]}})");
+    ASSERT_TRUE(in.has_value());
+    const auto& r = std::get<cube::detail::WireResponse>(in.value());
+    EXPECT_TRUE(r.ok);
+    const json result = json::parse(r.result_json);
+    EXPECT_EQ(result.at("apps").size(), 2U);
+}
+
+// ── Event decode ────────────────────────────────────────────────────────────
+
+cube::detail::WireEvent decodeEventOrFail(std::string_view jsonText) {
+    auto in = codec::decode(jsonText);
+    EXPECT_TRUE(in.has_value());
+    return std::get<cube::detail::WireEvent>(in.value());
+}
+
+TEST(Codec, decodePresentDisplayed) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"present.displayed","seq":42,"buffer_id":1})");
+    ASSERT_TRUE(std::holds_alternative<cube::detail::EvPresentDisplayed>(ev));
+    const auto& p = std::get<cube::detail::EvPresentDisplayed>(ev);
+    EXPECT_EQ(p.seq, 42U);
+    EXPECT_EQ(p.buffer_id, 1U);
+}
+
+TEST(Codec, decodeBufferRelease) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"buffer.release","buffer_id":2,"seq":10,"reason":"displayed"})");
+    const auto& b = std::get<cube::detail::EvBufferRelease>(ev);
+    EXPECT_EQ(b.buffer_id, 2U);
+    EXPECT_EQ(b.seq, 10U);
+    EXPECT_EQ(b.reason, "displayed");
+}
+
+TEST(Codec, decodeParamChangedFloat) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"param.changed","app":"rainbow","seq":3,"key":"speed",
+            "value":{"type":"float","value":0.75}})");
+    const auto& p = std::get<cube::detail::EvParamChanged>(ev);
+    EXPECT_EQ(p.app, "rainbow");
+    EXPECT_EQ(p.seq, 3U);
+    EXPECT_EQ(p.key, "speed");
+    ASSERT_TRUE(std::holds_alternative<float>(p.value));
+    EXPECT_FLOAT_EQ(std::get<float>(p.value), 0.75F);
+}
+
+TEST(Codec, decodeParamsChangedBatch) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"params.changed","app":"snake","seq":9,"values":{
+            "speed":{"type":"int","value":5},
+            "wrap":{"type":"bool","value":true},
+            "title":{"type":"string","value":"hi"}}})");
+    const auto& p = std::get<cube::detail::EvParamsChanged>(ev);
+    EXPECT_EQ(p.values.size(), 3U);
+    EXPECT_EQ(std::get<int>(p.values.at("speed")), 5);
+    EXPECT_TRUE(std::get<bool>(p.values.at("wrap")));
+    EXPECT_EQ(std::get<std::string>(p.values.at("title")), "hi");
+}
+
+TEST(Codec, decodeInputEvent) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"input.event","input_seq":120,"t_us":99,"type":"key","code":"BTN_A","value":1})");
+    const auto& i = std::get<cube::detail::EvInputEvent>(ev);
+    EXPECT_EQ(i.input_seq, 120U);
+    EXPECT_EQ(i.code, "BTN_A");
+    EXPECT_EQ(i.value, 1);
+}
+
+TEST(Codec, decodeInputSnapshot) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"input.snapshot","input_seq":5,"device":"pad",
+            "keys":{"BTN_A":1},"abs":{"ABS_X":-100}})");
+    const auto& s = std::get<cube::detail::EvInputSnapshot>(ev);
+    EXPECT_EQ(s.keys.at("BTN_A"), 1);
+    EXPECT_EQ(s.abs.at("ABS_X"), -100);
+}
+
+TEST(Codec, decodePowerStateAndAppStopped) {
+    const auto p = decodeEventOrFail(R"({"event":"power.state","state":"blanked"})");
+    EXPECT_EQ(std::get<cube::detail::EvPowerState>(p).state, "blanked");
+    const auto a = decodeEventOrFail(R"({"event":"app.stopped","app":"snake"})");
+    EXPECT_EQ(std::get<cube::detail::EvAppStopped>(a).app, "snake");
+}
+
+TEST(Codec, decodeFrameStreamBound) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"frame_stream.bound","max_inflight":3,"policy":"latest",
+            "expected_payload_bytes":49152,"mtu_hint":"1500"})");
+    const auto& f = std::get<cube::detail::EvFrameStreamBound>(ev);
+    EXPECT_EQ(f.max_inflight, 3U);
+    EXPECT_EQ(f.expected_payload_bytes, 49152U);
+}
+
+TEST(Codec, decodeUnknownEventIsCaptured) {
+    const auto ev = decodeEventOrFail(R"({"event":"config.reloaded"})");
+    ASSERT_TRUE(std::holds_alternative<cube::detail::EvUnknown>(ev));
+    EXPECT_EQ(std::get<cube::detail::EvUnknown>(ev).name, "config.reloaded");
+}
+
+TEST(Codec, decodeGarbageReturnsNullopt) {
+    EXPECT_FALSE(codec::decode("not json").has_value());
+    EXPECT_FALSE(codec::decode("[]").has_value());
+    EXPECT_FALSE(codec::decode("{}").has_value());
+}
+
+}  // namespace

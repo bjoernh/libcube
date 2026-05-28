@@ -1,0 +1,230 @@
+// End-to-end loopback test for LocalBackend: a fake cubed listens on a real
+// AF_UNIX SEQPACKET socket, performs the handshake, receives the three
+// framebuffers over SCM_RIGHTS, mmaps one read-only, and verifies that the
+// frame the app drew arrives byte-correct through the shared-memory pipeline.
+
+#include "control/Codec.h"
+#include "frontend/Pack.h"
+
+#include <cube/cube.h>
+
+#include <nlohmann/json.hpp>
+
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using nlohmann::json;
+
+constexpr int kFrames = 8;
+
+// ── A test app that paints a known colour and stops after kFrames ────────────
+class PaintApp final : public cube::CubeApp {
+public:
+    PaintApp() : cube::CubeApp("itest", 120) {}
+    bool loop() override {
+        screen(cube::ScreenNumber::front).setPixel(0, 0, cube::Color::red());
+        return ++frame_ < kFrames;
+    }
+
+private:
+    int frame_{0};
+};
+
+// ── Minimal fake cubed over a real SEQPACKET socket ─────────────────────────
+class FakeCubed {
+public:
+    FakeCubed() {
+        std::array<char, 32> tmpl{};
+        const std::string pattern = "/tmp/cube-itest-XXXXXX";
+        std::memcpy(tmpl.data(), pattern.c_str(), pattern.size() + 1);
+        const char* dir = ::mkdtemp(tmpl.data());
+        if (dir == nullptr) {
+            throw std::runtime_error("mkdtemp failed");
+        }
+        dir_ = dir;
+        path_ = dir_ + "/ctl";
+
+        listenFd_ = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, path_.c_str(), path_.size());
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast) — POSIX sockaddr punning
+        if (::bind(listenFd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            throw std::runtime_error("bind failed");
+        }
+        if (::listen(listenFd_, 1) != 0) {
+            throw std::runtime_error("listen failed");
+        }
+    }
+
+    FakeCubed(const FakeCubed&) = delete;
+    FakeCubed& operator=(const FakeCubed&) = delete;
+    FakeCubed(FakeCubed&&) = delete;
+    FakeCubed& operator=(FakeCubed&&) = delete;
+
+    ~FakeCubed() {
+        if (connFd_ >= 0) {
+            ::close(connFd_);
+        }
+        if (listenFd_ >= 0) {
+            ::close(listenFd_);
+        }
+        for (auto& [id, fd] : bufferFds_) {
+            ::close(fd);
+        }
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+
+    [[nodiscard]] const std::string& path() const { return path_; }
+    [[nodiscard]] int presentCount() const { return presents_.load(); }
+    [[nodiscard]] int bufferRegisterCount() const { return static_cast<int>(bufferFds_.size()); }
+    [[nodiscard]] std::uint16_t firstFramePixel0() const { return firstPixel0_.load(); }
+    [[nodiscard]] bool sawValidFds() const { return allFdsValid_.load(); }
+
+    void serve() {
+        connFd_ = ::accept4(listenFd_, nullptr, nullptr, SOCK_CLOEXEC);
+        if (connFd_ < 0) {
+            return;
+        }
+        bool sawFrame = false;
+        while (true) {
+            std::array<char, 65536> buf{};
+            int fd = -1;
+            const ssize_t n = recvWithFd(buf.data(), buf.size(), &fd);
+            if (n <= 0) {
+                break;  // EOF / shutdown
+            }
+            const json j = json::parse(std::string_view{buf.data(), static_cast<std::size_t>(n)},
+                                       nullptr, false);
+            if (j.is_discarded() || !j.contains("cmd")) {
+                continue;
+            }
+            const std::string cmd = j.at("cmd").get<std::string>();
+            const std::uint64_t id = j.at("id").get<std::uint64_t>();
+
+            if (cmd == "hello" || cmd == "register") {
+                replyOk(id);
+            } else if (cmd == "buffer.register") {
+                const std::uint32_t bid = j.at("buffer_id").get<std::uint32_t>();
+                if (fd >= 0) {
+                    bufferFds_[bid] = fd;
+                } else {
+                    allFdsValid_ = false;
+                }
+                replyOk(id);
+            } else if (cmd == "describe" || cmd == "get-all") {
+                replyError(id, "EUNKNOWN");  // matches today's cubed
+            } else if (cmd == "present") {
+                const std::uint32_t bid = j.at("buffer_id").get<std::uint32_t>();
+                const std::uint64_t seq = j.at("seq").get<std::uint64_t>();
+                if (!sawFrame) {
+                    sampleFrame(bid);
+                    sawFrame = true;
+                }
+                ++presents_;
+                sendBufferRelease(bid, seq);
+            }
+        }
+    }
+
+private:
+    ssize_t recvWithFd(char* buf, std::size_t len, int* outFd) {
+        iovec iov{.iov_base = buf, .iov_len = len};
+        msghdr msg{};
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        std::array<char, CMSG_SPACE(sizeof(int))> control{};
+        msg.msg_control = control.data();
+        msg.msg_controllen = control.size();
+        const ssize_t n = ::recvmsg(connFd_, &msg, 0);
+        *outFd = -1;
+        if (n > 0) {
+            for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
+                if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
+                    std::memcpy(outFd, CMSG_DATA(c), sizeof(int));
+                }
+            }
+        }
+        return n;
+    }
+
+    void sendJson(const json& j) {
+        const std::string s = j.dump();
+        (void)::send(connFd_, s.data(), s.size(), MSG_NOSIGNAL);
+    }
+    void replyOk(std::uint64_t id) { sendJson(json{{"id", id}, {"ok", true}}); }
+    void replyError(std::uint64_t id, const std::string& code) {
+        sendJson(json{{"id", id}, {"ok", false}, {"error", {{"code", code}, {"message", ""}}}});
+    }
+    void sendBufferRelease(std::uint32_t bid, std::uint64_t seq) {
+        sendJson(json{{"event", "buffer.release"},
+                      {"buffer_id", bid},
+                      {"seq", seq},
+                      {"reason", "displayed"}});
+    }
+
+    void sampleFrame(std::uint32_t bid) {
+        const auto it = bufferFds_.find(bid);
+        if (it == bufferFds_.end()) {
+            return;
+        }
+        void* map = ::mmap(nullptr, cube::detail::kStripBytes, PROT_READ, MAP_SHARED, it->second, 0);
+        if (map == MAP_FAILED) {
+            return;
+        }
+        firstPixel0_ = static_cast<const std::uint16_t*>(map)[0];
+        ::munmap(map, cube::detail::kStripBytes);
+    }
+
+    std::string dir_;
+    std::string path_;
+    int listenFd_{-1};
+    int connFd_{-1};
+    std::map<std::uint32_t, int> bufferFds_;
+    std::atomic<int> presents_{0};
+    std::atomic<std::uint16_t> firstPixel0_{0};
+    std::atomic<bool> allFdsValid_{true};
+};
+
+TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {
+    FakeCubed fake;
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    PaintApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    EXPECT_EQ(fake.bufferRegisterCount(), 3);  // three framebuffers registered
+    EXPECT_TRUE(fake.sawValidFds());           // each carried an fd via SCM_RIGHTS
+    EXPECT_GE(fake.presentCount(), 1);         // frames were submitted
+    // The app painted front-face pixel (0,0) red; in the packed strip that is
+    // strip pixel 0, RGB565 red == 0xF800. This proves the whole pipeline:
+    // app draw → pack → shared memory → cubed reads it.
+    EXPECT_EQ(fake.firstFramePixel0(), 0xF800);
+}
+
+}  // namespace

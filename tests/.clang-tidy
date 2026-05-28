@@ -1,0 +1,11 @@
+# Inherits the project root .clang-tidy and relaxes a few checks that produce
+# false positives in GoogleTest code specifically:
+#
+#   - bugprone-unchecked-optional-access: clang-tidy's dataflow analysis does
+#     not model gtest's ASSERT_TRUE(opt.has_value()) macro as a guard, so it
+#     flags the subsequent opt.value() even though it is correctly guarded.
+#     The check stays ON for production src/.
+---
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access
