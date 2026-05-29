@@ -50,7 +50,7 @@ WireResponse ControlPlaneClient::request(std::uint64_t id, std::string_view payl
     }
 }
 
-void ControlPlaneClient::handshake(std::string_view appName) {
+void ControlPlaneClient::handshake(std::string_view appName, std::string_view mode) {
     const std::uint64_t helloId = nextId_++;
     const WireResponse hello =
         request(helloId, codec::encodeHello(helloId, kProtocolVersion), std::nullopt, "hello");
@@ -65,13 +65,14 @@ void ControlPlaneClient::handshake(std::string_view appName) {
 
     const std::uint64_t regId = nextId_++;
     const WireResponse reg = request(
-        regId, codec::encodeRegister(regId, appName, "local", std::nullopt), std::nullopt,
+        regId, codec::encodeRegister(regId, appName, mode, std::nullopt), std::nullopt,
         "register");
     if (!reg.ok) {
         throw HandshakeFailedError{"register rejected: " + reg.error_code + " " +
                                    reg.error_message};
     }
-    journalLog(LogLevel::info, "register", "registered with cubed (local mode)");
+    journalLog(LogLevel::info, "register",
+               std::string{"registered with cubed ("} + std::string{mode} + " mode)");
 }
 
 void ControlPlaneClient::registerBuffer(std::uint32_t bufferId, int fd, std::uint32_t width,

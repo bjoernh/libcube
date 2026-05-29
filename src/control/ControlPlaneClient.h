@@ -20,9 +20,12 @@ public:
 
     explicit ControlPlaneClient(SeqpacketConn conn) noexcept;
 
-    /// Full setup handshake: hello + register{mode:"local"}. Throws
-    /// HandshakeFailedError / IncompatibleVersionError on rejection.
-    void handshake(std::string_view appName);
+    /// Full setup handshake: hello + register{mode}. `mode` is "local" for the
+    /// LocalBackend (the production Pi path), "remote" for the RemoteBackend
+    /// (Wave C), or "dev" for a developer/test connection that registers
+    /// without an app-supervisor focus. Throws HandshakeFailedError /
+    /// IncompatibleVersionError on rejection.
+    void handshake(std::string_view appName, std::string_view mode = "local");
 
     /// Register one framebuffer, passing its fd over SCM_RIGHTS. Throws on
     /// rejection.

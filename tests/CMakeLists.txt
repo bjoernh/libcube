@@ -18,10 +18,18 @@ if(UNIX AND NOT APPLE)
     list(APPEND LIBCUBE_TEST_SOURCES
         unit/BufferPool_test.cpp
         integration/LocalBackend_test.cpp
+        integration/CubedProtocol_test.cpp
     )
 endif()
 
 add_executable(cube_unit_tests ${LIBCUBE_TEST_SOURCES})
+
+# CubedProtocol_test spawns the real cubed daemon when present. Bake in the
+# sibling-repo debug-build path; $CUBE_CUBED_BIN overrides at runtime, and the
+# test self-skips when the binary is absent.
+set_source_files_properties(integration/CubedProtocol_test.cpp PROPERTIES
+    COMPILE_DEFINITIONS
+        "CUBED_DEFAULT_BIN=\"${CMAKE_SOURCE_DIR}/../cube/target/debug/cubed\"")
 target_link_libraries(cube_unit_tests
     PRIVATE
         cube::cube

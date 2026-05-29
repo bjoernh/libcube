@@ -17,8 +17,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -92,6 +94,11 @@ public:
         std::filesystem::remove_all(dir_, ec);
     }
 
+    // Emit one param.changed (speed=0.7, seq=1) on the first present, before
+    // that present's buffer.release, so the I/O thread applies it ahead of the
+    // release that unblocks later render frames.
+    void enableParamInjection() { injectParam_ = true; }
+
     [[nodiscard]] const std::string& path() const { return path_; }
     [[nodiscard]] int presentCount() const { return presents_.load(); }
     [[nodiscard]] int bufferRegisterCount() const { return static_cast<int>(bufferFds_.size()); }
@@ -130,13 +137,20 @@ public:
                 }
                 replyOk(id);
             } else if (cmd == "describe" || cmd == "get-all") {
-                replyError(id, "EUNKNOWN");  // matches today's cubed
+                // Deliberately reject so this test exercises LocalBackend's
+                // graceful-degradation path (run on an empty store). The live
+                // describe/get-all contract is covered against real cubed in
+                // CubedProtocol_test.cpp.
+                replyError(id, "EUNKNOWN");
             } else if (cmd == "present") {
                 const std::uint32_t bid = j.at("buffer_id").get<std::uint32_t>();
                 const std::uint64_t seq = j.at("seq").get<std::uint64_t>();
                 if (!sawFrame) {
                     sampleFrame(bid);
                     sawFrame = true;
+                    if (injectParam_) {
+                        sendParamChanged();
+                    }
                 }
                 ++presents_;
                 sendBufferRelease(bid, seq);
@@ -179,6 +193,14 @@ private:
                       {"seq", seq},
                       {"reason", "displayed"}});
     }
+    void sendParamChanged() {
+        sendJson(json{{"event", "param.changed"},
+                      {"app", "itest"},
+                      {"seq", 1},
+                      {"key", "speed"},
+                      {"value", {{"type", "float"}, {"value", 0.7}}},
+                      {"source", "cubectl"}});
+    }
 
     void sampleFrame(std::uint32_t bid) {
         const auto it = bufferFds_.find(bid);
@@ -201,7 +223,59 @@ private:
     std::atomic<int> presents_{0};
     std::atomic<std::uint16_t> firstPixel0_{0};
     std::atomic<bool> allFdsValid_{true};
+    bool injectParam_{false};
 };
+
+// Records the highest param-snapshot seq and value it ever sees, so the test
+// can assert that a cubed param.changed reaches a running app through the whole
+// ioLoop → ParamStore → publishSnapshot → params() pipeline.
+class ParamObserverApp final : public cube::CubeApp {
+public:
+    ParamObserverApp() : cube::CubeApp("itest", 120) {}
+    bool loop() override {
+        screen(cube::ScreenNumber::front).setPixel(0, 0, cube::Color::red());
+        const std::uint64_t s = params().seq();
+        maxSeq_ = std::max(maxSeq_, s);
+        if (s >= 1) {  // a seq bump means the injected "speed" key is present
+            observed_ = params().getFloat("speed");
+            observedOk_ = true;
+        }
+        return ++frame_ < kFrames;
+    }
+    [[nodiscard]] std::uint64_t maxSeq() const { return maxSeq_; }
+    [[nodiscard]] bool observedOk() const { return observedOk_; }
+    [[nodiscard]] float observed() const { return observed_; }
+
+private:
+    int frame_{0};
+    std::uint64_t maxSeq_{0};
+    bool observedOk_{false};
+    float observed_{0.0F};
+};
+
+TEST(LocalBackendIntegration, paramChangedReachesRunningApp) {
+    FakeCubed fake;
+    fake.enableParamInjection();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    ParamObserverApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    // The injected param.changed (seq 1) is applied by the I/O thread before
+    // the buffer.release that frees buffers for reuse, so by the time the
+    // render loop recycles a buffer it observes the new snapshot.
+    EXPECT_GE(app.maxSeq(), 1U);
+    EXPECT_TRUE(app.observedOk());
+    EXPECT_FLOAT_EQ(app.observed(), 0.7F);
+}
 
 TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {
     FakeCubed fake;
