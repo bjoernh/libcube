@@ -29,16 +29,6 @@ Vec3f Imu::acceleration() const noexcept { return {}; }
 Vec3f Imu::gyroscope() const noexcept { return {}; }
 Vec3i Imu::cubeAccIntersect() const noexcept { return {}; }
 
-// ── Microphone ──────────────────────────────────────────────────────────────
-Microphone::Microphone(int sampleRate, int bands) noexcept
-    : sampleRate_(sampleRate), bands_(bands) {}
-bool Microphone::isAvailable() const noexcept { return false; }
-std::uint8_t Microphone::volume() const noexcept { return 0; }
-std::vector<std::uint8_t> Microphone::frequencies() const {
-    return std::vector<std::uint8_t>(static_cast<std::size_t>(bands_), 0);
-}
-void Microphone::setBandCount(int bands) noexcept { bands_ = bands; }
-
 // ── Speaker ─────────────────────────────────────────────────────────────────
 void Speaker::play(std::span<const std::int16_t> /*pcm*/, int /*sampleRate*/) {}
 void Speaker::playFile(const std::filesystem::path& /*wav*/) {}

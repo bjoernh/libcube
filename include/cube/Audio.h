@@ -17,7 +17,6 @@ public:
     void setBandCount(int bands) noexcept;
 
 private:
-    [[maybe_unused]] int sampleRate_;
     int bands_;
 };
 

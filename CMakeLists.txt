@@ -53,6 +53,8 @@ add_library(cube SHARED
     src/sensors/StubSensors.cpp
     src/sensors/InputState.cpp
     src/sensors/Joystick.cpp
+    src/sensors/AudioAnalysis.cpp
+    src/sensors/Microphone.cpp
     src/frontend/Frontend.cpp
     src/frontend/Pack.cpp
     src/backend/SdlBackend.cpp
