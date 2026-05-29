@@ -10,6 +10,7 @@ set(LIBCUBE_TEST_SOURCES
     unit/CubeApp_test.cpp
     unit/CubeAppGeometry_test.cpp
     unit/Pack_test.cpp
+    unit/Proto_test.cpp
     unit/Codec_test.cpp
     unit/RunBackendSelection_test.cpp
     unit/InputState_test.cpp
