@@ -23,8 +23,10 @@ set(LIBCUBE_TEST_SOURCES
 if(UNIX AND NOT APPLE)
     list(APPEND LIBCUBE_TEST_SOURCES
         unit/BufferPool_test.cpp
+        unit/SessionToken_test.cpp
         integration/LocalBackend_test.cpp
         integration/CubedProtocol_test.cpp
+        integration/FrameSocket_test.cpp
         integration/ImuIio_test.cpp
     )
 endif()

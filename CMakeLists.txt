@@ -72,6 +72,9 @@ if(UNIX AND NOT APPLE)
         src/control/ControlPlaneClient.cpp
         src/control/Journal.cpp
         src/backend/LocalBackend.cpp
+        src/backend/RemoteBackend.cpp
+        src/backend/FrameSocket.cpp
+        src/proto/SessionToken.cpp
         src/sensors/Imu.cpp
     )
     pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)

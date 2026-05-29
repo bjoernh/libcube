@@ -3,10 +3,12 @@
 #include <cube/Errors.h>
 
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -118,6 +120,19 @@ std::optional<std::size_t> SeqpacketConn::recv(std::span<char> buffer) noexcept 
         return std::nullopt;
     }
     return static_cast<std::size_t>(n);
+}
+
+bool SeqpacketConn::setRecvTimeout(std::chrono::milliseconds timeout) noexcept {
+    if (fd_ < 0) {
+        return false;
+    }
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(timeout);
+    const auto usecs =
+        std::chrono::duration_cast<std::chrono::microseconds>(timeout - secs);
+    timeval tv{};
+    tv.tv_sec = static_cast<time_t>(secs.count());
+    tv.tv_usec = static_cast<suseconds_t>(usecs.count());
+    return ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0;
 }
 
 }  // namespace cube::detail

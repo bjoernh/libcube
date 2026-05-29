@@ -2,6 +2,7 @@
 
 #if defined(__linux__)
 #include "backend/LocalBackend.h"
+#include "backend/RemoteBackend.h"
 #endif
 
 #include <cube/CubeApp.h>
@@ -85,6 +86,11 @@ enum class BackendKind : std::uint8_t { sdl, local, remote };
     return host != nullptr ? std::string{host} : std::string{"/run/cube/ctl"};
 }
 
+[[nodiscard]] std::string remoteFrameHost() {
+    const char* frameHost = envOrNull("CUBE_FRAME_HOST");
+    return frameHost != nullptr ? std::string{frameHost} : std::string{};
+}
+
 [[nodiscard]] std::unique_ptr<detail::Backend> makeBackend(BackendKind kind) {
     switch (kind) {
     case BackendKind::sdl:
@@ -96,7 +102,11 @@ enum class BackendKind : std::uint8_t { sdl, local, remote };
         throw ConfigError{"LocalBackend is Linux-only"};
 #endif
     case BackendKind::remote:
-        throw ConfigError{"RemoteBackend is not yet implemented (Wave C)"};
+#if defined(__linux__)
+        return std::make_unique<detail::RemoteBackend>(localSocketPath(), remoteFrameHost());
+#else
+        throw ConfigError{"RemoteBackend is Linux-only"};
+#endif
     }
     throw ConfigError{"internal: unreachable backend kind"};
 }

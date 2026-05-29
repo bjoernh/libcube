@@ -4,6 +4,7 @@
 #include "Messages.h"
 #include "SeqpacketConn.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -23,9 +24,13 @@ public:
     /// Full setup handshake: hello + register{mode}. `mode` is "local" for the
     /// LocalBackend (the production Pi path), "remote" for the RemoteBackend
     /// (Wave C), or "dev" for a developer/test connection that registers
-    /// without an app-supervisor focus. Throws HandshakeFailedError /
-    /// IncompatibleVersionError on rejection.
-    void handshake(std::string_view appName, std::string_view mode = "local");
+    /// without an app-supervisor focus. `sessionToken` (base64url, no padding,
+    /// ≥16 bytes decoded) is required by cubed when mode == "remote": it parks
+    /// the token so the UDP handshake datagram (which carries the same token,
+    /// raw) can be correlated to this admin session. Throws
+    /// HandshakeFailedError / IncompatibleVersionError on rejection.
+    void handshake(std::string_view appName, std::string_view mode = "local",
+                   std::optional<std::string_view> sessionToken = std::nullopt);
 
     /// Register one framebuffer, passing its fd over SCM_RIGHTS. Throws on
     /// rejection.
@@ -39,6 +44,19 @@ public:
 
     /// Send a present request (no fd). Returns false on transport error.
     bool sendPresent(std::uint64_t seq, std::uint32_t bufferId) noexcept;
+
+    /// RemoteBackend setup: synchronously read inbound messages (dropping
+    /// responses and non-bound events) until a frame_stream.bound event
+    /// arrives or `timeout` elapses / the connection closes. Single-reader:
+    /// call before the I/O thread is spawned. Returns the bound event, or
+    /// std::nullopt on timeout / EOF.
+    [[nodiscard]] std::optional<EvFrameStreamBound>
+    awaitFrameStreamBound(std::chrono::milliseconds timeout) noexcept;
+
+    /// Send a raw pre-encoded JSON message on the admin socket (no response
+    /// awaited here). Returns false on transport error. Used for the
+    /// fire-and-forget client.stats event.
+    bool sendRaw(std::string_view payload) noexcept;
 
     /// Blocking receive of one inbound message (for the I/O thread). Returns
     /// std::nullopt on EOF or transport error.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -33,6 +34,12 @@ public:
     /// Receive one message into `buffer`. Returns the number of bytes read,
     /// 0 on orderly shutdown (EOF), or std::nullopt on error.
     [[nodiscard]] std::optional<std::size_t> recv(std::span<char> buffer) noexcept;
+
+    /// Bound the blocking time of `recv` via SO_RCVTIMEO. A zero duration
+    /// clears the timeout (blocking forever). Returns false on setsockopt
+    /// failure. Used during the RemoteBackend setup phase to deadline the
+    /// frame_stream.bound wait without a second reader thread.
+    bool setRecvTimeout(std::chrono::milliseconds timeout) noexcept;
 
     void close() noexcept;
 

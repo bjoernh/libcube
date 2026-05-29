@@ -1,0 +1,283 @@
+#include "RemoteBackend.h"
+
+#include "FrameSocket.h"
+#include "control/ControlPlaneClient.h"
+#include "control/Journal.h"
+#include "frontend/Frontend.h"
+#include "frontend/Pack.h"
+#include "proto/FrameHeader.h"
+#include "proto/HandshakeDatagram.h"
+#include "proto/SessionToken.h"
+#include "sensors/InputState.h"
+
+#include <cube/CubeApp.h>
+#include <cube/Errors.h>
+
+#include <array>
+#include <bit>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <mutex>
+#include <span>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+
+namespace cube::detail {
+
+namespace {
+
+using std::chrono::steady_clock;
+
+/// Wait this long for cubed to send frame_stream.bound after we send CUBH.
+constexpr auto kBoundTimeout = std::chrono::seconds(5);
+/// Soft per-frame ack wait: unblock the render thread even if no ack lands.
+constexpr auto kSoftAckTimeout = std::chrono::milliseconds(250);
+/// Hard liveness deadline: no remote-path event for this long → transport lost.
+constexpr auto kHardLivenessTimeout = std::chrono::seconds(30);
+
+/// State shared between the render thread (main) and the I/O thread.
+struct Shared {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool shutdown = false;
+    bool bound = false;
+    bool transportLost = false;
+    std::uint32_t maxInflight = 0;
+    /// Bumped whenever cubed acks a frame (present.displayed); the render thread
+    /// waits on this to honour the soft 250ms ack window.
+    std::uint64_t ackSeq = 0;
+    /// Last time any event arrived from cubed on the admin socket; drives the
+    /// hard 30s liveness watchdog.
+    steady_clock::time_point lastRemoteEvent = steady_clock::now();
+};
+
+/// Snapshot the app's six faces and pack them into `dst` as RGB565.
+void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
+    const std::array<Screen, 6> faces = {
+        app.screen(ScreenNumber::front), app.screen(ScreenNumber::right),
+        app.screen(ScreenNumber::back),  app.screen(ScreenNumber::left),
+        app.screen(ScreenNumber::top),   app.screen(ScreenNumber::bottom),
+    };
+    packStripRGB565(faces, dst);
+}
+
+/// Build the 36-byte CUBH datagram for this session.
+[[nodiscard]] proto::HandshakeDatagram makeHandshake(const proto::SessionTokenBytes& token) {
+    proto::HandshakeDatagram h{};
+    h.magic = proto::kHandshakeMagic;
+    h.flags = 0;
+    h.session_token = token;
+    h.format_tag = proto::kFormatTagRgb565;
+    h.width = static_cast<std::uint16_t>(kStripWidth);
+    h.height = static_cast<std::uint16_t>(kStripHeight);
+    h.expected_payload_bytes = static_cast<std::uint32_t>(kStripBytes);
+    return h;
+}
+
+/// Drain inbound admin-socket messages until EOF / app.stopped. Runs on the
+/// I/O thread (spawned only after the synchronous bound-wait completes, so the
+/// admin socket stays single-reader during setup). Every received message
+/// counts as remote liveness; present.displayed acks the render thread.
+void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
+    while (true) {
+        auto inbound = client.receive();
+        if (!inbound.has_value()) {
+            const std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.shutdown = true;
+            shared.cv.notify_all();
+            return;
+        }
+        const std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.lastRemoteEvent = steady_clock::now();
+
+        if (std::holds_alternative<WireResponse>(*inbound)) {
+            shared.cv.notify_all();
+            continue;  // client.stats acks etc.; liveness already bumped
+        }
+        const auto& ev = std::get<WireEvent>(*inbound);
+
+        if (std::holds_alternative<EvPresentDisplayed>(ev)) {
+            ++shared.ackSeq;  // a frame was displayed → ack the render thread
+            shared.cv.notify_all();
+        } else if (const auto* pc = std::get_if<EvParamChanged>(&ev)) {
+            store.set(pc->key, pc->value);
+        } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
+            store.setMany(psc->values);
+        } else if (std::holds_alternative<EvAppStopped>(ev)) {
+            shared.shutdown = true;
+            shared.cv.notify_all();
+            return;
+        }
+        // Other events (input, power, …) still count as liveness above.
+    }
+}
+
+/// Hard-liveness watchdog: if no remote-path message has arrived for
+/// kHardLivenessTimeout, mark the transport lost so the render thread tears
+/// down with FrameTransportLostError (spec §5.2, exit 2).
+[[nodiscard]] bool stopRequested(const Shared& shared) {
+    // shutdown / transportLost are mutated by other threads under shared.mutex;
+    // cppcheck's single-threaded flow analysis cannot see that, so isolate the
+    // read here where the caller already holds the lock.
+    return shared.shutdown || shared.transportLost;  // cppcheck-suppress knownConditionTrueFalse
+}
+
+void watchdogLoop(Shared& shared) {
+    std::unique_lock<std::mutex> lock(shared.mutex);
+    while (!stopRequested(shared)) {
+        const auto deadline = shared.lastRemoteEvent + kHardLivenessTimeout;
+        if (shared.cv.wait_until(lock, deadline, [&] { return stopRequested(shared); })) {
+            return;  // clean shutdown or already lost
+        }
+        // Timed out: re-check against the latest lastRemoteEvent (it may have
+        // advanced while we waited).
+        if (steady_clock::now() - shared.lastRemoteEvent >= kHardLivenessTimeout) {
+            shared.transportLost = true;
+            shared.cv.notify_all();
+            return;
+        }
+    }
+}
+
+}  // namespace
+
+RemoteBackend::RemoteBackend(std::string adminSocketPath, std::string frameHost)
+    : adminSocketPath_(std::move(adminSocketPath)), frameHost_(std::move(frameHost)) {}
+
+int RemoteBackend::run(CubeApp& app) {
+    // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
+    ControlPlaneClient client{SeqpacketConn::connect(adminSocketPath_)};
+    const FrameSocket frameSock = FrameSocket::connect(frameHost_);
+
+    const proto::SessionTokenBytes token = proto::generateSessionToken();
+    const std::string tokenB64 = proto::base64UrlNoPad(token);
+    client.handshake(app.name(), "remote", tokenB64);
+
+    // Send the CUBH handshake datagram on the UDP channel.
+    const proto::HandshakeDatagram hd = makeHandshake(token);
+    const auto hdBytes = std::bit_cast<std::array<std::byte, proto::kHandshakeBytes>>(hd);
+    if (frameSock.sendFrame(std::span<const std::byte>{hdBytes}, std::span<const std::byte>{}) < 0) {
+        throw HandshakeFailedError{"failed to send CUBH handshake datagram"};
+    }
+
+    // Synchronously await frame_stream.bound (single-reader: no I/O thread yet,
+    // so this can't race fetchInitialParams below for admin-socket datagrams).
+    const auto bound = client.awaitFrameStreamBound(kBoundTimeout);
+    if (!bound.has_value()) {
+        throw HandshakeFailedError{"timed out waiting for frame_stream.bound"};
+    }
+
+    Frontend& frontend = app.frontendInternal();
+    client.fetchInitialParams(app.name(), *frontend.paramStore());
+    app.onStart();  // setup-phase: exceptions propagate
+
+    // ── Steady state ─────────────────────────────────────────────────────────
+    Shared shared;
+    shared.bound = true;
+    shared.maxInflight = bound->max_inflight;
+    shared.lastRemoteEvent = steady_clock::now();
+
+    std::thread io([&] { ioLoop(client, shared, *frontend.paramStore()); });
+    std::thread watchdog([&] { watchdogLoop(shared); });
+
+    // We pace at effective inflight=1: send a frame, then wait up to 250ms for
+    // a present.displayed ack before sending the next (the soft window keeps us
+    // from stalling when cubed sends no ack — e.g. a headless remote session).
+    // cubed's UDP receiver does drain-to-latest, so over-sending past
+    // max_inflight is dropped harmlessly there; honouring a larger window for
+    // throughput is a future optimisation. `bound->max_inflight` is recorded in
+    // shared state for that and for diagnostics.
+    int exit_code = 0;
+    std::uint64_t seq = 0;
+    std::uint64_t lastAckSeen = 0;
+    std::uint64_t droppedFrames = 0;
+    std::array<std::uint16_t, kStripPixels> pixelBuf{};
+    bool transportLost = false;
+
+    while (true) {
+        {
+            const std::lock_guard<std::mutex> lock(shared.mutex);
+            if (stopRequested(shared)) {
+                transportLost = shared.transportLost;
+                break;
+            }
+        }
+
+        globalInput().latch();
+        frontend.publishSnapshot();
+        bool keep = true;
+        try {
+            keep = app.loop();
+        } catch (const std::exception& e) {
+            journalLog(LogLevel::error, "loop", std::string{"app loop threw: "} + e.what());
+            exit_code = 3;
+            break;
+        }
+        if (!keep) {
+            break;
+        }
+
+        packInto(app, std::span<std::uint16_t>{pixelBuf});
+
+        proto::FrameHeader hdr{};
+        hdr.magic = proto::kFrameHeaderMagic;
+        hdr.seq = static_cast<std::uint32_t>(seq);
+        hdr.reserved2 = 0;
+        hdr.reserved = 0;
+        const auto hdrBytes = std::bit_cast<std::array<std::byte, proto::kFrameHeaderBytes>>(hdr);
+        const std::span<const std::byte> payload{
+            reinterpret_cast<const std::byte*>(pixelBuf.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+            pixelBuf.size() * sizeof(std::uint16_t)};
+
+        if (frameSock.sendFrame(std::span<const std::byte>{hdrBytes}, payload) < 0) {
+            ++droppedFrames;  // EAGAIN/ENOBUFS (or any send error): soft drop
+        }
+        ++seq;
+
+        // Soft ack wait: block up to 250ms for cubed to display a frame, but
+        // never stall the loop. Also bail on shutdown / hard transport loss.
+        {
+            std::unique_lock<std::mutex> lock(shared.mutex);
+            shared.cv.wait_for(lock, kSoftAckTimeout, [&] {
+                return shared.ackSeq > lastAckSeen || stopRequested(shared);
+            });
+            lastAckSeen = shared.ackSeq;
+            if (stopRequested(shared)) {
+                transportLost = shared.transportLost;
+                break;
+            }
+        }
+    }
+
+    // ── Shutdown ─────────────────────────────────────────────────────────────
+    {
+        const std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.shutdown = true;
+        shared.cv.notify_all();  // wake the watchdog
+    }
+    client.shutdownConnection();
+    if (io.joinable()) {
+        io.join();
+    }
+    if (watchdog.joinable()) {
+        watchdog.join();
+    }
+
+    try {
+        app.onStop();
+    } catch (...) {  // NOLINT(bugprone-empty-catch) — onStop is best-effort
+    }
+
+    if (transportLost) {
+        throw FrameTransportLostError{"remote frame transport lost (no liveness for 30s)"};
+    }
+    (void)droppedFrames;  // surfaced via client.stats in Slice 6
+    return exit_code;
+}
+
+}  // namespace cube::detail
