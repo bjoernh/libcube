@@ -2,6 +2,7 @@
 
 #include "frontend/Frontend.h"
 #include "frontend/Pack.h"
+#include "schema/SchemaLoader.h"
 #include "sensors/InputState.h"
 
 #include <cube/CubeApp.h>
@@ -156,6 +157,10 @@ void feedSdlAxis(std::uint8_t axis, std::int16_t raw) noexcept {
 int SdlBackend::run(CubeApp& app) {
     const SdlSession session;
     SdlWindowSet windows;
+
+    // No cubed on the SDL dev path, so seed params from the local schema.toml
+    // (SchemaParseError on a malformed file propagates as a setup error).
+    seedFromSchemaFile(*app.frontendInternal().paramStore());
 
     try {
         app.onStart();

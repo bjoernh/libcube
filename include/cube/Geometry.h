@@ -31,6 +31,17 @@ struct Vec2 {
     [[nodiscard]] constexpr const T& operator[](std::size_t i) const noexcept {
         return (i == 0U) ? x : y;
     }
+
+    constexpr Vec2& operator+=(const Vec2& o) noexcept {
+        x += o.x;
+        y += o.y;
+        return *this;
+    }
+    constexpr Vec2& operator-=(const Vec2& o) noexcept {
+        x -= o.x;
+        y -= o.y;
+        return *this;
+    }
 };
 
 template <typename T>
@@ -81,6 +92,19 @@ struct Vec3 {
             return y;
         }
         return z;
+    }
+
+    constexpr Vec3& operator+=(const Vec3& o) noexcept {
+        x += o.x;
+        y += o.y;
+        z += o.z;
+        return *this;
+    }
+    constexpr Vec3& operator-=(const Vec3& o) noexcept {
+        x -= o.x;
+        y -= o.y;
+        z -= o.z;
+        return *this;
     }
 };
 

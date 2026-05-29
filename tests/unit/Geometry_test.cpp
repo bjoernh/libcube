@@ -19,6 +19,28 @@ TEST(Geometry, virtualCubeConstants) {
     EXPECT_EQ(cube::FACE_COUNT, 6);
 }
 
+TEST(Geometry, vec3CompoundAssignment) {
+    cube::Vec3i a{1, 2, 3};
+    a += cube::Vec3i{10, 20, 30};
+    EXPECT_EQ(a, (cube::Vec3i{11, 22, 33}));
+    a -= cube::Vec3i{1, 2, 3};
+    EXPECT_EQ(a, (cube::Vec3i{10, 20, 30}));
+
+    cube::Vec3f f{1.0F, 0.0F, -1.0F};
+    f += cube::Vec3f{0.5F, 0.5F, 0.5F};
+    EXPECT_FLOAT_EQ(f.x, 1.5F);
+    EXPECT_FLOAT_EQ(f.y, 0.5F);
+    EXPECT_FLOAT_EQ(f.z, -0.5F);
+}
+
+TEST(Geometry, vec2CompoundAssignment) {
+    cube::Vec2i a{3, 4};
+    a += cube::Vec2i{1, 1};
+    EXPECT_EQ(a, (cube::Vec2i{4, 5}));
+    a -= cube::Vec2i{4, 5};
+    EXPECT_EQ(a, (cube::Vec2i{0, 0}));
+}
+
 TEST(Geometry, faceEnumIndices) {
     EXPECT_EQ(cube::faceIndex(cube::ScreenNumber::front),  0);
     EXPECT_EQ(cube::faceIndex(cube::ScreenNumber::right),  1);

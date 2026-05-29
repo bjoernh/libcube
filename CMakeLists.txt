@@ -60,6 +60,7 @@ add_library(cube SHARED
     src/frontend/Pack.cpp
     src/backend/SdlBackend.cpp
     src/control/Codec.cpp
+    src/schema/SchemaLoader.cpp
 )
 target_include_directories(cube PRIVATE src)
 target_link_libraries(cube PRIVATE PkgConfig::SDL2 cube_third_party)
