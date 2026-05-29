@@ -33,13 +33,6 @@ namespace {
 
 using std::chrono::steady_clock;
 
-/// Wait this long for cubed to send frame_stream.bound after we send CUBH.
-constexpr auto kBoundTimeout = std::chrono::seconds(5);
-/// Soft per-frame ack wait: unblock the render thread even if no ack lands.
-constexpr auto kSoftAckTimeout = std::chrono::milliseconds(250);
-/// Hard liveness deadline: no remote-path event for this long → transport lost.
-constexpr auto kHardLivenessTimeout = std::chrono::seconds(30);
-
 /// State shared between the render thread (main) and the I/O thread.
 struct Shared {
     std::mutex mutex;
@@ -48,6 +41,7 @@ struct Shared {
     bool bound = false;
     bool transportLost = false;
     std::uint32_t maxInflight = 0;
+    std::chrono::milliseconds hardLiveness{std::chrono::seconds(30)};
     /// Bumped whenever cubed acks a frame (present.displayed); the render thread
     /// waits on this to honour the soft 250ms ack window.
     std::uint64_t ackSeq = 0;
@@ -118,7 +112,7 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
 }
 
 /// Hard-liveness watchdog: if no remote-path message has arrived for
-/// kHardLivenessTimeout, mark the transport lost so the render thread tears
+/// shared.hardLiveness, mark the transport lost so the render thread tears
 /// down with FrameTransportLostError (spec §5.2, exit 2).
 [[nodiscard]] bool stopRequested(const Shared& shared) {
     // shutdown / transportLost are mutated by other threads under shared.mutex;
@@ -130,13 +124,13 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
 void watchdogLoop(Shared& shared) {
     std::unique_lock<std::mutex> lock(shared.mutex);
     while (!stopRequested(shared)) {
-        const auto deadline = shared.lastRemoteEvent + kHardLivenessTimeout;
+        const auto deadline = shared.lastRemoteEvent + shared.hardLiveness;
         if (shared.cv.wait_until(lock, deadline, [&] { return stopRequested(shared); })) {
             return;  // clean shutdown or already lost
         }
         // Timed out: re-check against the latest lastRemoteEvent (it may have
         // advanced while we waited).
-        if (steady_clock::now() - shared.lastRemoteEvent >= kHardLivenessTimeout) {
+        if (steady_clock::now() - shared.lastRemoteEvent >= shared.hardLiveness) {
             shared.transportLost = true;
             shared.cv.notify_all();
             return;
@@ -148,6 +142,11 @@ void watchdogLoop(Shared& shared) {
 
 RemoteBackend::RemoteBackend(std::string adminSocketPath, std::string frameHost)
     : adminSocketPath_(std::move(adminSocketPath)), frameHost_(std::move(frameHost)) {}
+
+RemoteBackend::RemoteBackend(std::string adminSocketPath, std::string frameHost, Timeouts timeouts)
+    : adminSocketPath_(std::move(adminSocketPath)),
+      frameHost_(std::move(frameHost)),
+      timeouts_(timeouts) {}
 
 int RemoteBackend::run(CubeApp& app) {
     // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
@@ -167,7 +166,7 @@ int RemoteBackend::run(CubeApp& app) {
 
     // Synchronously await frame_stream.bound (single-reader: no I/O thread yet,
     // so this can't race fetchInitialParams below for admin-socket datagrams).
-    const auto bound = client.awaitFrameStreamBound(kBoundTimeout);
+    const auto bound = client.awaitFrameStreamBound(timeouts_.bound);
     if (!bound.has_value()) {
         throw HandshakeFailedError{"timed out waiting for frame_stream.bound"};
     }
@@ -180,6 +179,7 @@ int RemoteBackend::run(CubeApp& app) {
     Shared shared;
     shared.bound = true;
     shared.maxInflight = bound->max_inflight;
+    shared.hardLiveness = timeouts_.hardLiveness;
     shared.lastRemoteEvent = steady_clock::now();
 
     std::thread io([&] { ioLoop(client, shared, *frontend.paramStore()); });
@@ -243,7 +243,7 @@ int RemoteBackend::run(CubeApp& app) {
         // never stall the loop. Also bail on shutdown / hard transport loss.
         {
             std::unique_lock<std::mutex> lock(shared.mutex);
-            shared.cv.wait_for(lock, kSoftAckTimeout, [&] {
+            shared.cv.wait_for(lock, timeouts_.softAck, [&] {
                 return shared.ackSeq > lastAckSeen || stopRequested(shared);
             });
             lastAckSeen = shared.ackSeq;
