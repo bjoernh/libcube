@@ -55,6 +55,7 @@ add_library(cube SHARED
     src/sensors/Joystick.cpp
     src/sensors/AudioAnalysis.cpp
     src/sensors/Microphone.cpp
+    src/sensors/ImuMath.cpp
     src/frontend/Frontend.cpp
     src/frontend/Pack.cpp
     src/backend/SdlBackend.cpp
@@ -70,6 +71,7 @@ if(UNIX AND NOT APPLE)
         src/control/ControlPlaneClient.cpp
         src/control/Journal.cpp
         src/backend/LocalBackend.cpp
+        src/sensors/Imu.cpp
     )
     pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
     if(SYSTEMD_FOUND)

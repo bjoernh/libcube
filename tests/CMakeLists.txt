@@ -14,6 +14,7 @@ set(LIBCUBE_TEST_SOURCES
     unit/RunBackendSelection_test.cpp
     unit/InputState_test.cpp
     unit/AudioAnalysis_test.cpp
+    unit/ImuMath_test.cpp
 )
 
 if(UNIX AND NOT APPLE)
@@ -21,6 +22,7 @@ if(UNIX AND NOT APPLE)
         unit/BufferPool_test.cpp
         integration/LocalBackend_test.cpp
         integration/CubedProtocol_test.cpp
+        integration/ImuIio_test.cpp
     )
 endif()
 

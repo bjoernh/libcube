@@ -24,10 +24,13 @@ namespace cube {
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
 
 // ── Imu ─────────────────────────────────────────────────────────────────────
+// Linux uses the real IIO reader in Imu.cpp; only non-Linux gets the stub.
+#if !defined(__linux__)
 bool  Imu::isAvailable() const noexcept { return false; }
 Vec3f Imu::acceleration() const noexcept { return {}; }
 Vec3f Imu::gyroscope() const noexcept { return {}; }
 Vec3i Imu::cubeAccIntersect() const noexcept { return {}; }
+#endif
 
 // ── Speaker ─────────────────────────────────────────────────────────────────
 void Speaker::play(std::span<const std::int16_t> /*pcm*/, int /*sampleRate*/) {}
