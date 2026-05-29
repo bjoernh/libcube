@@ -12,6 +12,7 @@ set(LIBCUBE_TEST_SOURCES
     unit/Pack_test.cpp
     unit/Codec_test.cpp
     unit/RunBackendSelection_test.cpp
+    unit/InputState_test.cpp
 )
 
 if(UNIX AND NOT APPLE)

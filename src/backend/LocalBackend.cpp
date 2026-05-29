@@ -5,6 +5,7 @@
 #include "control/Journal.h"
 #include "frontend/Frontend.h"
 #include "frontend/Pack.h"
+#include "sensors/InputState.h"
 
 #include <cube/CubeApp.h>
 #include <cube/Errors.h>
@@ -32,6 +33,27 @@ struct Shared {
     BufferPool* pool = nullptr;
 };
 
+/// Best-effort normaliser for raw evdev abs values. cubed forwards raw values
+/// without per-axis ranges, so we assume the common signed-16 stick range; the
+/// D-pad arrives as a hat and is exact. Analog triggers over LocalBackend are
+/// therefore approximate (no Wave D app relies on them).
+constexpr float kAbsNorm = 32767.0F;
+
+/// Route one cubed input code ("btn_a", "abs_x", "abs_hat0x", …) into the
+/// global InputState. Unmapped codes (mouse buttons, system keys) are ignored.
+void applyInputCode(std::string_view code, std::int32_t value) {
+    InputState& in = globalInput();
+    if (code == "abs_hat0x") {
+        in.feedHatX(value);
+    } else if (code == "abs_hat0y") {
+        in.feedHatY(value);
+    } else if (const auto btn = btnFromWireName(code)) {
+        in.feedButton(*btn, value != 0);
+    } else if (const auto axis = axisFromWireName(code)) {
+        in.feedAxis(*axis, static_cast<float>(value) / kAbsNorm);
+    }
+}
+
 /// Drain inbound messages until EOF / app.stopped. Runs on the I/O thread.
 void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
     while (true) {
@@ -58,14 +80,24 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
             store.set(pc->key, pc->value);
         } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
             store.setMany(psc->values);
+        } else if (const auto* ie = std::get_if<EvInputEvent>(&ev)) {
+            applyInputCode(ie->code, ie->value);
+        } else if (const auto* is = std::get_if<EvInputSnapshot>(&ev)) {
+            for (const auto& [code, val] : is->keys) {
+                applyInputCode(code, val);
+            }
+            for (const auto& [code, val] : is->abs) {
+                applyInputCode(code, val);
+            }
+        } else if (std::holds_alternative<EvInputDropped>(ev)) {
+            globalInput().clearEdges();
         } else if (std::holds_alternative<EvAppStopped>(ev)) {
             const std::lock_guard<std::mutex> lock(shared.mutex);
             shared.shutdown = true;
             shared.cv.notify_all();
             return;
         }
-        // present.displayed / input.* / power.state: ignored in Wave B
-        // (input wiring + latency land in later cycles).
+        // present.displayed / power.state: ignored in Wave B (latency lands later).
     }
 }
 
@@ -120,6 +152,7 @@ int LocalBackend::run(CubeApp& app) {
             slot = pool.firstFree();
         }
 
+        globalInput().latch();
         frontend.publishSnapshot();
         bool keep = true;
         try {

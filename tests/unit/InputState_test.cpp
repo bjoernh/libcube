@@ -1,0 +1,159 @@
+// Wave A — joystick edge detection and cubed wire-name mapping, tested against
+// the standalone InputState class (no SDL, no cubed, no global).
+
+#include "sensors/InputState.h"
+
+#include <cube/Joystick.h>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+using cube::Axis;
+using cube::Btn;
+using cube::detail::InputState;
+
+TEST(InputState, defaultsAreSafe) {
+    const InputState s;
+    EXPECT_FALSE(s.connected());
+    EXPECT_FALSE(s.held(Btn::A));
+    EXPECT_FALSE(s.justPressed(Btn::A));
+    EXPECT_FALSE(s.justReleased(Btn::A));
+    EXPECT_FLOAT_EQ(s.axis(Axis::LeftX, 0.0F), 0.0F);
+}
+
+TEST(InputState, pressIsVisibleOnlyAfterLatchAndForOneFrame) {
+    InputState s;
+    s.feedButton(Btn::A, true);
+    // Edges are not visible until the frame latch.
+    EXPECT_FALSE(s.justPressed(Btn::A));
+    EXPECT_TRUE(s.held(Btn::A));
+
+    s.latch();
+    EXPECT_TRUE(s.justPressed(Btn::A));
+    EXPECT_TRUE(s.held(Btn::A));
+    EXPECT_FALSE(s.justReleased(Btn::A));
+
+    // justPressed lasts exactly one frame.
+    s.latch();
+    EXPECT_FALSE(s.justPressed(Btn::A));
+    EXPECT_TRUE(s.held(Btn::A));  // still held until released
+}
+
+TEST(InputState, releaseLatchesJustReleased) {
+    InputState s;
+    s.feedButton(Btn::B, true);
+    s.latch();
+    s.feedButton(Btn::B, false);
+    s.latch();
+    EXPECT_TRUE(s.justReleased(Btn::B));
+    EXPECT_FALSE(s.held(Btn::B));
+    EXPECT_FALSE(s.justPressed(Btn::B));
+}
+
+TEST(InputState, subFramePressAndReleaseAreBothCaptured) {
+    InputState s;
+    s.feedButton(Btn::X, true);
+    s.feedButton(Btn::X, false);  // pressed and released within one frame
+    s.latch();
+    EXPECT_TRUE(s.justPressed(Btn::X));
+    EXPECT_TRUE(s.justReleased(Btn::X));
+    EXPECT_FALSE(s.held(Btn::X));
+}
+
+TEST(InputState, repeatedDownDoesNotRelatchPress) {
+    InputState s;
+    s.feedButton(Btn::Y, true);
+    s.latch();
+    EXPECT_TRUE(s.justPressed(Btn::Y));
+    s.feedButton(Btn::Y, true);  // autorepeat / duplicate down
+    s.latch();
+    EXPECT_FALSE(s.justPressed(Btn::Y));
+    EXPECT_TRUE(s.held(Btn::Y));
+}
+
+TEST(InputState, clearEdgesDropsPendingButKeepsHeld) {
+    InputState s;
+    s.feedButton(Btn::A, true);
+    s.clearEdges();  // cubed input.dropped
+    s.latch();
+    EXPECT_FALSE(s.justPressed(Btn::A));
+    EXPECT_TRUE(s.held(Btn::A));  // held survives a dropped-edge window
+}
+
+TEST(InputState, hatXDrivesDpadLeftRight) {
+    InputState s;
+    s.feedHatX(-1);
+    s.latch();
+    EXPECT_TRUE(s.held(Btn::DPadLeft));
+    EXPECT_TRUE(s.justPressed(Btn::DPadLeft));
+    EXPECT_FALSE(s.held(Btn::DPadRight));
+
+    s.feedHatX(+1);
+    s.latch();
+    EXPECT_TRUE(s.held(Btn::DPadRight));
+    EXPECT_FALSE(s.held(Btn::DPadLeft));
+    EXPECT_TRUE(s.justReleased(Btn::DPadLeft));
+
+    s.feedHatX(0);
+    s.latch();
+    EXPECT_FALSE(s.held(Btn::DPadRight));
+    EXPECT_FALSE(s.held(Btn::DPadLeft));
+}
+
+TEST(InputState, hatYDrivesDpadUpDown) {
+    InputState s;
+    s.feedHatY(-1);  // evdev: up is negative
+    s.latch();
+    EXPECT_TRUE(s.held(Btn::DPadUp));
+    EXPECT_FALSE(s.held(Btn::DPadDown));
+    s.feedHatY(+1);
+    s.latch();
+    EXPECT_TRUE(s.held(Btn::DPadDown));
+    EXPECT_FALSE(s.held(Btn::DPadUp));
+}
+
+TEST(InputState, axisHonoursDeadZone) {
+    InputState s;
+    s.feedAxis(Axis::LeftX, 0.05F);
+    EXPECT_FLOAT_EQ(s.axis(Axis::LeftX, 0.08F), 0.0F);  // inside dead zone
+    s.feedAxis(Axis::LeftX, 0.5F);
+    EXPECT_FLOAT_EQ(s.axis(Axis::LeftX, 0.08F), 0.5F);
+    s.feedAxis(Axis::LeftX, -0.5F);
+    EXPECT_FLOAT_EQ(s.axis(Axis::LeftX, 0.08F), -0.5F);
+}
+
+TEST(InputState, connectedFlag) {
+    InputState s;
+    s.setConnected(true);
+    EXPECT_TRUE(s.connected());
+    s.setConnected(false);
+    EXPECT_FALSE(s.connected());
+}
+
+// ── wire-name mapping (cubed lowercased evdev names) ────────────────────────
+TEST(InputMap, buttonNamesMatchCubed) {
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_a"), Btn::A);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_b"), Btn::B);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_x"), Btn::X);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_y"), Btn::Y);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_tl"), Btn::ShoulderLeft);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_tr"), Btn::ShoulderRight);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_tl2"), Btn::TriggerLeft);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_tr2"), Btn::TriggerRight);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbl"), Btn::StickLeft);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbr"), Btn::StickRight);
+    EXPECT_FALSE(cube::detail::btnFromWireName("btn_left").has_value());  // mouse
+    EXPECT_FALSE(cube::detail::btnFromWireName("nonsense").has_value());
+}
+
+TEST(InputMap, axisNamesMatchCubed) {
+    EXPECT_EQ(cube::detail::axisFromWireName("abs_x"), Axis::LeftX);
+    EXPECT_EQ(cube::detail::axisFromWireName("abs_y"), Axis::LeftY);
+    EXPECT_EQ(cube::detail::axisFromWireName("abs_rx"), Axis::RightX);
+    EXPECT_EQ(cube::detail::axisFromWireName("abs_ry"), Axis::RightY);
+    EXPECT_FALSE(cube::detail::axisFromWireName("abs_hat0x").has_value());  // dpad
+    EXPECT_FALSE(cube::detail::axisFromWireName("abs_misc").has_value());
+}
+
+}  // namespace

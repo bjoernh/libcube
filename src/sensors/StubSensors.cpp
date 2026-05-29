@@ -23,14 +23,6 @@ namespace cube {
 // convert-to-static lint would be actively wrong here.
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
 
-// ── Joystick ────────────────────────────────────────────────────────────────
-bool  Joystick::isConnected() const noexcept { return false; }
-bool  Joystick::isHeld(Btn /*b*/) const noexcept { return false; }
-bool  Joystick::justPressed(Btn /*b*/) const noexcept { return false; }
-bool  Joystick::justReleased(Btn /*b*/) const noexcept { return false; }
-float Joystick::axis(Axis /*a*/, float /*deadZone*/) const noexcept { return 0.0F; }
-bool  Joystick::axisAtMax(Axis /*a*/) const noexcept { return false; }
-
 // ── Imu ─────────────────────────────────────────────────────────────────────
 bool  Imu::isAvailable() const noexcept { return false; }
 Vec3f Imu::acceleration() const noexcept { return {}; }

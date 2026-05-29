@@ -99,6 +99,11 @@ public:
     // release that unblocks later render frames.
     void enableParamInjection() { injectParam_ = true; }
 
+    // Emit one input.event (btn_a press) on the first present, before that
+    // present's buffer.release, so the I/O thread feeds the global InputState
+    // ahead of the release that unblocks later render frames.
+    void enableInputInjection() { injectInput_ = true; }
+
     [[nodiscard]] const std::string& path() const { return path_; }
     [[nodiscard]] int presentCount() const { return presents_.load(); }
     [[nodiscard]] int bufferRegisterCount() const { return static_cast<int>(bufferFds_.size()); }
@@ -151,6 +156,9 @@ public:
                     if (injectParam_) {
                         sendParamChanged();
                     }
+                    if (injectInput_) {
+                        sendInputEvent();
+                    }
                 }
                 ++presents_;
                 sendBufferRelease(bid, seq);
@@ -201,6 +209,14 @@ private:
                       {"value", {{"type", "float"}, {"value", 0.7}}},
                       {"source", "cubectl"}});
     }
+    void sendInputEvent() {
+        sendJson(json{{"event", "input.event"},
+                      {"input_seq", 1},
+                      {"t_us", 0},
+                      {"type", "btn"},
+                      {"code", "btn_a"},
+                      {"value", 1}});
+    }
 
     void sampleFrame(std::uint32_t bid) {
         const auto it = bufferFds_.find(bid);
@@ -224,6 +240,7 @@ private:
     std::atomic<std::uint16_t> firstPixel0_{0};
     std::atomic<bool> allFdsValid_{true};
     bool injectParam_{false};
+    bool injectInput_{false};
 };
 
 // Records the highest param-snapshot seq and value it ever sees, so the test
@@ -275,6 +292,51 @@ TEST(LocalBackendIntegration, paramChangedReachesRunningApp) {
     EXPECT_GE(app.maxSeq(), 1U);
     EXPECT_TRUE(app.observedOk());
     EXPECT_FLOAT_EQ(app.observed(), 0.7F);
+}
+
+// Reads a Joystick each frame so the test can assert that a cubed input.event
+// reaches a running app through ioLoop → InputState → latch → Joystick.
+class ButtonObserverApp final : public cube::CubeApp {
+public:
+    ButtonObserverApp() : cube::CubeApp("itest", 120) {}
+    bool loop() override {
+        screen(cube::ScreenNumber::front).setPixel(0, 0, cube::Color::red());
+        if (joystick_.justPressed(cube::Btn::A)) {
+            sawPress_ = true;
+        }
+        if (joystick_.isHeld(cube::Btn::A)) {
+            sawHeld_ = true;
+        }
+        return ++frame_ < kFrames;
+    }
+    [[nodiscard]] bool sawPress() const { return sawPress_; }
+    [[nodiscard]] bool sawHeld() const { return sawHeld_; }
+
+private:
+    cube::Joystick joystick_;
+    int frame_{0};
+    bool sawPress_{false};
+    bool sawHeld_{false};
+};
+
+TEST(LocalBackendIntegration, inputEventReachesRunningApp) {
+    FakeCubed fake;
+    fake.enableInputInjection();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    ButtonObserverApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(app.sawPress());  // justPressed latched for exactly one frame
+    EXPECT_TRUE(app.sawHeld());   // and held thereafter
 }
 
 TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {

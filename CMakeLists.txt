@@ -51,6 +51,8 @@ add_library(cube SHARED
     src/ParamStore.cpp
     src/Run.cpp
     src/sensors/StubSensors.cpp
+    src/sensors/InputState.cpp
+    src/sensors/Joystick.cpp
     src/frontend/Frontend.cpp
     src/frontend/Pack.cpp
     src/backend/SdlBackend.cpp
