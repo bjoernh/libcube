@@ -12,6 +12,12 @@ namespace cube::detail {
 /// control plane, and streams packed RGB565 frames over UDP to
 /// `$CUBE_FRAME_HOST` (host:port). The admin register and the UDP CUBH
 /// handshake share a session token so cubed can correlate the two channels.
+/// Process-global toggle for 1 Hz `client.stats` emission, set by
+/// cube::publishStats(). A running RemoteBackend's stats thread polls this and
+/// starts/stops sending accordingly. No-op for the other backends.
+void setStatsEnabled(bool enabled) noexcept;
+[[nodiscard]] bool statsEnabled() noexcept;
+
 class RemoteBackend final : public Backend {
 public:
     /// Tunable timeouts (spec §5.2). Production uses the defaults; tests inject

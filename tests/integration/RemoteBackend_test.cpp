@@ -15,6 +15,7 @@
 
 #include <cube/CubeApp.h>
 #include <cube/Errors.h>
+#include <cube/Run.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -221,22 +222,21 @@ bool sendMsg(int fd, const std::string& s) {
     return token;
 }
 
-// After bound, the client runs fetchInitialParams (describe + get-all) before
-// entering steady state. Answer both with EUNKNOWN so the client takes its
-// documented graceful-degradation path (empty param store) and proceeds. Reads
-// exactly the two setup requests; returns once both are answered.
+// After bound, the client runs fetchInitialParams, which sends `describe` first
+// and — on an EUNKNOWN error — takes its documented graceful-degradation path
+// (empty param store) WITHOUT sending get-all. So answer the single `describe`
+// with EUNKNOWN; the client then proceeds straight to steady state.
 void serveParamFallback(int conn) {
-    for (int i = 0; i < 2; ++i) {
-        const std::string req = recvMsg(conn);
-        if (req.empty()) {
-            return;
-        }
-        const json rj = json::parse(req, nullptr, false);
-        sendMsg(conn, json{{"id", rj.value("id", 0)},
-                           {"ok", false},
-                           {"error", {{"code", "EUNKNOWN"}, {"message", "not implemented"}}}}
-                          .dump());
+    const std::string req = recvMsg(conn);
+    if (req.empty()) {
+        return;
     }
+    const json rj = json::parse(req, nullptr, false);
+    EXPECT_EQ(rj.value("cmd", ""), "describe");
+    sendMsg(conn, json{{"id", rj.value("id", 0)},
+                       {"ok", false},
+                       {"error", {{"code", "EUNKNOWN"}, {"message", "not implemented"}}}}
+                      .dump());
 }
 
 TEST(RemoteBackend, HandshakeCorrelatesTokenAndStreamsFrame) {
@@ -284,6 +284,10 @@ TEST(RemoteBackend, HandshakeCorrelatesTokenAndStreamsFrame) {
             std::memcpy(&fh, fbuf.data(), sizeof(fh));
             frameOk = (fh.magic == kFrameHeaderMagic) && (fh.seq == 0U);
         }
+        // Keep the admin connection open until the client tears it down (the app
+        // runs its frames and exits cleanly), so we don't race it into an early
+        // shutdown. recvMsg blocks until the client half-closes (EOF).
+        (void)recvMsg(conn);
         ::close(conn);
     });
 
@@ -360,6 +364,68 @@ TEST(RemoteBackend, HardLivenessTimeoutThrowsFrameTransportLost) {
     CountingApp app{100000};  // would run forever; watchdog must stop it
     EXPECT_THROW((void)backend.run(app), cube::FrameTransportLostError);
     server.join();
+}
+
+// Runs until a wall-clock deadline, then asks to stop. Used to keep the backend
+// alive long enough (>1s) for the 1 Hz stats thread to fire.
+class TimedApp final : public cube::CubeApp {
+public:
+    explicit TimedApp(std::chrono::milliseconds dur)
+        : cube::CubeApp("remote-test", 60), deadline_(std::chrono::steady_clock::now() + dur) {}
+    bool loop() override { return std::chrono::steady_clock::now() < deadline_; }
+
+private:
+    std::chrono::steady_clock::time_point deadline_;
+};
+
+TEST(RemoteBackend, PublishStatsEmitsClientStatsEvent) {
+    const AdminListener admin;
+    const UdpServer udp;
+
+    std::atomic<bool> sawStats{false};
+
+    std::thread server([&] {
+        const int conn = admin.accept();
+        ASSERT_GE(conn, 0);
+        (void)serveHandshake(conn);
+        serveParamFallback(conn);
+        std::array<std::byte, 128> hbuf{};
+        (void)udp.recv(std::span<std::byte>{hbuf});
+        // Drain admin messages; look for a client.stats event (it has no id/cmd
+        // and carries our remote-render counters).
+        timeval tv{.tv_sec = 4, .tv_usec = 0};
+        ::setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        for (int i = 0; i < 40 && !sawStats; ++i) {
+            const std::string m = recvMsg(conn);
+            if (m.empty()) {
+                break;
+            }
+            const json mj = json::parse(m, nullptr, false);
+            if (mj.is_object() && mj.value("event", "") == "client.stats") {
+                EXPECT_EQ(mj.value("client", ""), "remote-test");
+                EXPECT_TRUE(mj.contains("remote_sender_dropped"));
+                EXPECT_TRUE(mj.contains("last_seq"));
+                EXPECT_FALSE(mj.contains("video_latency_us"));  // not measured yet
+                sawStats = true;
+            }
+        }
+        ::close(conn);
+    });
+
+    RemoteBackend::Timeouts to;
+    to.bound = std::chrono::seconds(5);
+    to.softAck = std::chrono::milliseconds(20);
+    to.hardLiveness = std::chrono::seconds(30);
+    RemoteBackend backend{admin.path(), udp.hostPort(), to};
+
+    cube::publishStats(true);
+    TimedApp app{std::chrono::milliseconds(1500)};  // > one 1 Hz stats tick
+    const int rc = backend.run(app);
+    cube::publishStats(false);  // restore the process-global toggle
+
+    server.join();
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(sawStats) << "publishStats(true) must emit a client.stats event within ~1s";
 }
 
 }  // namespace

@@ -138,8 +138,14 @@ int run(CubeApp& app) {
     }
 }
 
-void publishStats(bool /*enabled*/) noexcept {
-    // No-op until LocalBackend / RemoteBackend wire client.stats emission.
+void publishStats(bool enabled) noexcept {
+#if defined(__linux__)
+    // Toggles the RemoteBackend's 1 Hz client.stats emitter. The other backends
+    // ignore the flag (no remote stats channel).
+    detail::setStatsEnabled(enabled);
+#else
+    (void)enabled;
+#endif
 }
 
 // Suppress unused-constant warnings if these get optimized away.

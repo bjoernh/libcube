@@ -154,6 +154,21 @@ std::string encodeGetAll(std::uint64_t id, std::string_view app) {
     return j.dump();
 }
 
+std::string encodeClientStats(std::string_view client, std::uint64_t remoteSenderDropped,
+                              std::uint64_t lastSeq,
+                              std::optional<std::uint64_t> videoLatencyUs) {
+    // cube-proto's ClientStats is an Event (event.rs §6.2): no id/cmd. cubed's
+    // status surface ingests it to update remote-sender drop counters.
+    json j{{"event", "client.stats"},
+           {"client", client},
+           {"remote_sender_dropped", remoteSenderDropped},
+           {"last_seq", lastSeq}};
+    if (videoLatencyUs.has_value()) {
+        j["video_latency_us"] = *videoLatencyUs;  // omitted when None (skip_serializing_if)
+    }
+    return j.dump();
+}
+
 std::optional<Inbound> decode(std::string_view jsonText) {
     json j = json::parse(jsonText, nullptr, /*allow_exceptions=*/false);
     if (j.is_discarded() || !j.is_object()) {

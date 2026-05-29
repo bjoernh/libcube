@@ -65,6 +65,24 @@ TEST(Codec, encodeDescribeAndGetAll) {
     EXPECT_EQ(g.at("app"), "rainbow");
 }
 
+TEST(Codec, encodeClientStatsMatchesEventShape) {
+    // cube-proto models client.stats as an Event (event.rs), not a Request:
+    // {"event":"client.stats","client",...,"remote_sender_dropped","last_seq"}.
+    const json j = json::parse(codec::encodeClientStats("rainbow", 4, 999, std::nullopt));
+    EXPECT_EQ(j.at("event"), "client.stats");
+    EXPECT_EQ(j.at("client"), "rainbow");
+    EXPECT_EQ(j.at("remote_sender_dropped"), 4U);
+    EXPECT_EQ(j.at("last_seq"), 999U);
+    EXPECT_FALSE(j.contains("video_latency_us"));  // omitted when nullopt
+    EXPECT_FALSE(j.contains("cmd"));
+    EXPECT_FALSE(j.contains("id"));
+}
+
+TEST(Codec, encodeClientStatsIncludesLatencyWhenPresent) {
+    const json j = json::parse(codec::encodeClientStats("rainbow", 0, 1, 18500));
+    EXPECT_EQ(j.at("video_latency_us"), 18500U);
+}
+
 // ── Response decode ─────────────────────────────────────────────────────────
 
 TEST(Codec, decodeOkResponse) {

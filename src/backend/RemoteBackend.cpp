@@ -1,6 +1,7 @@
 #include "RemoteBackend.h"
 
 #include "FrameSocket.h"
+#include "control/Codec.h"
 #include "control/ControlPlaneClient.h"
 #include "control/Journal.h"
 #include "frontend/Frontend.h"
@@ -14,6 +15,7 @@
 #include <cube/Errors.h>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -48,7 +50,15 @@ struct Shared {
     /// Last time any event arrived from cubed on the admin socket; drives the
     /// hard 30s liveness watchdog.
     steady_clock::time_point lastRemoteEvent = steady_clock::now();
+    /// Soft-dropped frames (EAGAIN/ENOBUFS or send error) and the last seq sent;
+    /// surfaced by the 1 Hz stats thread as client.stats.
+    std::uint64_t droppedFrames = 0;
+    std::uint64_t lastSeq = 0;
 };
+
+/// Process-global client.stats toggle (set by cube::publishStats via
+/// setStatsEnabled). Read by the stats thread once per tick.
+std::atomic<bool> g_statsEnabled{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Snapshot the app's six faces and pack them into `dst` as RGB565.
 void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
@@ -138,7 +148,34 @@ void watchdogLoop(Shared& shared) {
     }
 }
 
+/// 1 Hz client.stats emitter (spec §5.11 / §6.2). Wakes once per second (or on
+/// shutdown), and — when stats publishing is enabled via cube::publishStats —
+/// sends a fire-and-forget client.stats event on the admin socket carrying the
+/// soft-drop count and last seq. video_latency_us is omitted: present-to-display
+/// latency is not yet measured on the remote path (see deliverable notes).
+void statsLoop(ControlPlaneClient& client, Shared& shared, const std::string& appName) {
+    std::unique_lock<std::mutex> lock(shared.mutex);
+    while (!stopRequested(shared)) {
+        if (shared.cv.wait_for(lock, std::chrono::seconds(1),
+                               [&] { return stopRequested(shared); })) {
+            return;  // shutdown / transport lost
+        }
+        if (!statsEnabled()) {
+            continue;
+        }
+        const std::uint64_t dropped = shared.droppedFrames;
+        const std::uint64_t lastSeq = shared.lastSeq;
+        lock.unlock();
+        const std::string msg = codec::encodeClientStats(appName, dropped, lastSeq, std::nullopt);
+        (void)client.sendRaw(msg);  // fire-and-forget; transport loss handled elsewhere
+        lock.lock();
+    }
+}
+
 }  // namespace
+
+void setStatsEnabled(bool enabled) noexcept { g_statsEnabled.store(enabled); }
+[[nodiscard]] bool statsEnabled() noexcept { return g_statsEnabled.load(); }
 
 RemoteBackend::RemoteBackend(std::string adminSocketPath, std::string frameHost)
     : adminSocketPath_(std::move(adminSocketPath)), frameHost_(std::move(frameHost)) {}
@@ -184,6 +221,8 @@ int RemoteBackend::run(CubeApp& app) {
 
     std::thread io([&] { ioLoop(client, shared, *frontend.paramStore()); });
     std::thread watchdog([&] { watchdogLoop(shared); });
+    std::string appName{app.name()};
+    std::thread stats([&] { statsLoop(client, shared, appName); });
 
     // We pace at effective inflight=1: send a frame, then wait up to 250ms for
     // a present.displayed ack before sending the next (the soft window keeps us
@@ -195,7 +234,6 @@ int RemoteBackend::run(CubeApp& app) {
     int exit_code = 0;
     std::uint64_t seq = 0;
     std::uint64_t lastAckSeen = 0;
-    std::uint64_t droppedFrames = 0;
     std::array<std::uint16_t, kStripPixels> pixelBuf{};
     bool transportLost = false;
 
@@ -234,8 +272,14 @@ int RemoteBackend::run(CubeApp& app) {
             reinterpret_cast<const std::byte*>(pixelBuf.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
             pixelBuf.size() * sizeof(std::uint16_t)};
 
-        if (frameSock.sendFrame(std::span<const std::byte>{hdrBytes}, payload) < 0) {
-            ++droppedFrames;  // EAGAIN/ENOBUFS (or any send error): soft drop
+        const bool dropped =
+            frameSock.sendFrame(std::span<const std::byte>{hdrBytes}, payload) < 0;
+        {
+            const std::lock_guard<std::mutex> lock(shared.mutex);
+            if (dropped) {
+                ++shared.droppedFrames;  // EAGAIN/ENOBUFS (or any send error): soft drop
+            }
+            shared.lastSeq = seq;
         }
         ++seq;
 
@@ -267,6 +311,9 @@ int RemoteBackend::run(CubeApp& app) {
     if (watchdog.joinable()) {
         watchdog.join();
     }
+    if (stats.joinable()) {
+        stats.join();
+    }
 
     try {
         app.onStop();
@@ -276,7 +323,6 @@ int RemoteBackend::run(CubeApp& app) {
     if (transportLost) {
         throw FrameTransportLostError{"remote frame transport lost (no liveness for 30s)"};
     }
-    (void)droppedFrames;  // surfaced via client.stats in Slice 6
     return exit_code;
 }
 

@@ -25,6 +25,15 @@ namespace cube::detail::codec {
 [[nodiscard]] std::string encodeDescribe(std::uint64_t id, std::string_view app);
 [[nodiscard]] std::string encodeGetAll(std::uint64_t id, std::string_view app);
 
+// ── Event encoder (client → cubed) ──────────────────────────────────────────
+// client.stats is the one client→cubed *event* (cube-proto event.rs §6.2): it
+// carries no id/cmd and is fire-and-forget. `videoLatencyUs` is omitted when
+// nullopt to match the proto's skip_serializing_if.
+[[nodiscard]] std::string encodeClientStats(std::string_view client,
+                                            std::uint64_t remoteSenderDropped,
+                                            std::uint64_t lastSeq,
+                                            std::optional<std::uint64_t> videoLatencyUs);
+
 // ── Decode (cubed → client) ─────────────────────────────────────────────────
 
 /// Parse one JSON message into a response or an event. Returns std::nullopt
