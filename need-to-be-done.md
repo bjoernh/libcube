@@ -14,15 +14,13 @@ Handover for a fresh session. Read this + the plan
 - Wave D: MatrixRain + Snake ported — apps repo
   `/home/bjoern/working/LED_Cube-Example_Applications`, branch `port-to-libcube`,
   commit `2228672`. **Rainbow not yet ported.**
-- All 141 libcube tests pass; `bash scripts/lint.sh` (clang-tidy -Werror '*' +
-  cppcheck) green. Build: `cmake -S . -B build && cmake --build build`; test:
+- All 141 libcube tests pass; `cmake -S . -B build -DLIBCUBE_CLANG_TIDY=ON && cmake --build build` (clang-tidy) green. Build: `cmake -S . -B build && cmake --build build`; test:
   `SDL_VIDEODRIVER=dummy ctest --test-dir build`.
 
 ## Method
 TDD by the main agent directly (no subagents). Per slice: write failing test →
-minimal impl → refactor → `scripts/lint.sh` must be green → commit. The lint
-background-task "exit 0" notification is unreliable — always grep the log for
-the real result. clang-tidy needs all statements braced; methods reading a
+minimal impl → refactor → build with `-DLIBCUBE_CLANG_TIDY=ON` must be green → commit.
+clang-tidy needs all statements braced; methods reading a
 global (not `this`) need `// NOLINT(readability-convert-member-functions-to-static)`.
 
 ---

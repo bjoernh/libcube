@@ -35,3 +35,7 @@ compile_commands.json
 
 # Compiler caching
 /.ccache/
+
+# Tool state (not project source)
+/.claude/
+/.antigravitycli/

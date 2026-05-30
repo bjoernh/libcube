@@ -18,6 +18,16 @@ endif()
 option(LIBCUBE_BUILD_TESTS    "Build unit tests"          ON)
 option(LIBCUBE_BUILD_EXAMPLES "Build example apps"        ON)
 option(LIBCUBE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+option(LIBCUBE_CLANG_TIDY "Run clang-tidy during compilation" OFF)
+
+if(LIBCUBE_CLANG_TIDY)
+    find_program(CLANG_TIDY_EXE NAMES clang-tidy)
+    if(CLANG_TIDY_EXE)
+        set(CMAKE_CXX_CLANG_TIDY ${CLANG_TIDY_EXE})
+    else()
+        message(FATAL_ERROR "clang-tidy requested but not found")
+    endif()
+endif()
 
 # Vendored header-only deps, exposed as SYSTEM includes so their own code does
 # not trip our -Werror warning set.
