@@ -13,6 +13,25 @@ cmake_install.cmake
 CTestTestfile.cmake
 compile_commands.json
 
+# Debian packaging build artifacts
+/dist/
+/debian/.debhelper/
+/debian/tmp/
+/debian/libcube2/
+/debian/libcube-dev/
+/debian/files
+/debian/debhelper-build-stamp
+/debian/*.substvars
+/debian/*.log
+/obj-*/
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+
 # Editor / OS
 *.swp
 .DS_Store
+
+# Compiler caching
+/.ccache/

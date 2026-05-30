@@ -1,0 +1,27 @@
+#!/usr/bin/make -f
+# Build libcube as a Debian package using debhelper's CMake + Ninja buildsystem.
+
+# Enable all compiler hardening flags.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+# Provides DEB_HOST_MULTIARCH (e.g. aarch64-linux-gnu) for the install layout.
+include /usr/share/dpkg/architecture.mk
+
+# Enable compiler caching with ccache for CMake
+export CMAKE_C_COMPILER_LAUNCHER = ccache
+export CMAKE_CXX_COMPILER_LAUNCHER = ccache
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_INSTALL_LIBDIR=lib/$(DEB_HOST_MULTIARCH) \
+		-DLIBCUBE_BUILD_TESTS=ON \
+		-DLIBCUBE_BUILD_EXAMPLES=OFF \
+		-DLIBCUBE_CLANG_TIDY=OFF \
+		-DLIBCUBE_WARNINGS_AS_ERRORS=OFF
+
+# The test suite is headless: force SDL's dummy video driver so it runs without
+# a display. A failing test fails the package build.
+override_dh_auto_test:
+	SDL_VIDEODRIVER=dummy dh_auto_test
