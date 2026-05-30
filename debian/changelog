@@ -1,0 +1,9 @@
+libcube (2.0.0) unstable; urgency=medium
+
+  * Initial Debian packaging for libcube (Cube 2.0 C++ client library).
+  * Split into libcube2 (shared runtime) and libcube-dev (headers, .so
+    symlink, pkg-config).
+  * Container build flow (Debian trixie, arm64) mirroring the cubed build,
+    see docker/Dockerfile and scripts/build-deb.sh.
+
+ -- Björn Hauffe <oss@64b.de>  Fri, 29 May 2026 23:23:53 +0200

@@ -1,0 +1,51 @@
+Source: libcube
+Section: libs
+Priority: optional
+Maintainer: Björn Hauffe <oss@64b.de>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake (>= 3.20),
+ ninja-build,
+ pkg-config,
+ libsdl2-dev,
+ libsystemd-dev,
+ libgtest-dev,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: libcube2
+Section: libs
+Architecture: any
+Multi-Arch: same
+Pre-Depends: ${misc:Pre-Depends}
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Description: Cube 2.0 application library (shared runtime)
+ libcube is the C++20 user-space library for the Cube 2.0 LED-cube system and
+ the modern successor to libmatrixapplication. It provides a source-compatible
+ drawing API, system sensor wrappers, and a transport-agnostic rendering engine
+ that lets a single application binary run as a sandboxed systemd service on the
+ cube hardware, render over a UDP stream from a development machine, or launch a
+ local SDL simulator window.
+ .
+ This package provides the shared runtime library (libcube.so.2) required to run
+ applications linked against libcube.
+
+Package: libcube-dev
+Section: libdevel
+Architecture: any
+Multi-Arch: same
+Depends:
+ libcube2 (= ${binary:Version}),
+ ${misc:Depends},
+Description: Cube 2.0 application library (development files)
+ libcube is the C++20 user-space library for the Cube 2.0 LED-cube system and
+ the modern successor to libmatrixapplication. It provides a source-compatible
+ drawing API, system sensor wrappers, and a transport-agnostic rendering engine
+ that lets a single application binary run as a sandboxed systemd service on the
+ cube hardware, render over a UDP stream from a development machine, or launch a
+ local SDL simulator window.
+ .
+ This package provides the C++ headers, the libcube.so development symlink, and
+ the pkg-config metadata (cube.pc) needed to build applications against libcube.

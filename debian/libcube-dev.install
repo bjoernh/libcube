@@ -1,0 +1,3 @@
+usr/include/cube/*
+usr/lib/*/libcube.so
+usr/lib/*/pkgconfig/cube.pc
