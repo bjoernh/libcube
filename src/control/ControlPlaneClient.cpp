@@ -1,5 +1,6 @@
 #include "ControlPlaneClient.h"
 
+#include "ConnIface.h"
 #include "Journal.h"
 #include "ParamStore.h"
 
@@ -23,16 +24,17 @@ constexpr std::size_t kRecvBufSize = 65536;
 
 }  // namespace
 
-ControlPlaneClient::ControlPlaneClient(SeqpacketConn conn) noexcept : conn_(std::move(conn)) {}
+ControlPlaneClient::ControlPlaneClient(std::unique_ptr<ConnIface> conn) noexcept
+    : conn_(std::move(conn)) {}
 
 WireResponse ControlPlaneClient::request(std::uint64_t id, std::string_view payload,
                                          std::optional<int> ancillaryFd, std::string_view what) {
-    if (!conn_.send(payload, ancillaryFd)) {
+    if (!conn_->send(payload, ancillaryFd)) {
         throw HandshakeFailedError{std::string{"failed to send "} + std::string{what}};
     }
     std::array<char, kRecvBufSize> buf{};
     while (true) {
-        const auto n = conn_.recv(buf);
+        const auto n = conn_->recv(buf);
         if (!n.has_value() || *n == 0) {
             throw HandshakeFailedError{std::string{"connection closed awaiting "} +
                                        std::string{what}};
@@ -144,18 +146,18 @@ bool ControlPlaneClient::fetchInitialParams(std::string_view appName, ParamStore
 
 bool ControlPlaneClient::sendPresent(std::uint64_t seq, std::uint32_t bufferId) noexcept {
     const std::uint64_t id = nextId_++;
-    return conn_.send(codec::encodePresent(id, seq, bufferId), std::nullopt);
+    return conn_->send(codec::encodePresent(id, seq, bufferId), std::nullopt);
 }
 
 std::optional<EvFrameStreamBound>
 ControlPlaneClient::awaitFrameStreamBound(std::chrono::milliseconds timeout) noexcept {
     // SO_RCVTIMEO bounds each recvmsg; the deadline below bounds the total wait
     // across multiple intervening messages (responses, other events).
-    conn_.setRecvTimeout(timeout);
+    conn_->setRecvTimeout(timeout);
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::array<char, kRecvBufSize> buf{};
     while (std::chrono::steady_clock::now() < deadline) {
-        const auto n = conn_.recv(buf);
+        const auto n = conn_->recv(buf);
         if (!n.has_value() || *n == 0) {
             break;  // recv error / timeout / EOF
         }
@@ -165,29 +167,29 @@ ControlPlaneClient::awaitFrameStreamBound(std::chrono::milliseconds timeout) noe
         }
         if (auto* ev = std::get_if<WireEvent>(&*inbound)) {
             if (auto* bound = std::get_if<EvFrameStreamBound>(ev)) {
-                conn_.setRecvTimeout(std::chrono::milliseconds{0});  // restore blocking
+                conn_->setRecvTimeout(std::chrono::milliseconds{0});  // restore blocking
                 return *bound;
             }
         }
         // Drop responses and other events during the bound wait.
     }
-    conn_.setRecvTimeout(std::chrono::milliseconds{0});  // restore blocking
+    conn_->setRecvTimeout(std::chrono::milliseconds{0});  // restore blocking
     return std::nullopt;
 }
 
 bool ControlPlaneClient::sendRaw(std::string_view payload) noexcept {
-    return conn_.send(payload, std::nullopt);
+    return conn_->send(payload, std::nullopt);
 }
 
 void ControlPlaneClient::shutdownConnection() noexcept {
-    if (conn_.fd() >= 0) {
-        ::shutdown(conn_.fd(), SHUT_RDWR);
+    if (conn_ && conn_->fd() >= 0) {
+        ::shutdown(conn_->fd(), SHUT_RDWR);
     }
 }
 
 std::optional<Inbound> ControlPlaneClient::receive() noexcept {
     std::array<char, kRecvBufSize> buf{};
-    const auto n = conn_.recv(buf);
+    const auto n = conn_->recv(buf);
     if (!n.has_value() || *n == 0) {
         return std::nullopt;
     }

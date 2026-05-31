@@ -1,7 +1,10 @@
 #include "SessionToken.h"
 
 #if defined(__linux__)
-#include <sys/random.h>
+#  include <sys/random.h>
+#else
+#  include <fcntl.h>
+#  include <unistd.h>
 #endif
 
 #include <cerrno>
@@ -13,8 +16,8 @@
 namespace cube::detail::proto {
 
 SessionTokenBytes generateSessionToken() {
-#if defined(__linux__)
     SessionTokenBytes out{};
+#if defined(__linux__)
     std::size_t filled = 0;
     while (filled < out.size()) {
         const ssize_t n = ::getrandom(out.data() + filled, out.size() - filled, 0);
@@ -26,10 +29,28 @@ SessionTokenBytes generateSessionToken() {
         }
         filled += static_cast<std::size_t>(n);
     }
-    return out;
 #else
-    throw std::runtime_error{"session token generation is Linux-only"};
+    // macOS / BSD: /dev/urandom is always non-blocking and cryptographically
+    // suitable for session tokens.
+    const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        throw std::runtime_error{std::string{"open(/dev/urandom) failed: "} + std::strerror(errno)};
+    }
+    std::size_t filled = 0;
+    while (filled < out.size()) {
+        const ssize_t n = ::read(fd, out.data() + filled, out.size() - filled);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ::close(fd);
+            throw std::runtime_error{std::string{"read(/dev/urandom) failed: "} + std::strerror(errno)};
+        }
+        filled += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
 #endif
+    return out;
 }
 
 std::string base64UrlNoPad(const SessionTokenBytes& bytes) {

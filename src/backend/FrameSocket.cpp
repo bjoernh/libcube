@@ -2,6 +2,7 @@
 
 #include <cube/Errors.h>
 
+#include <fcntl.h>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -78,11 +79,12 @@ FrameSocket FrameSocket::connect(std::string_view hostPort) {
 
     int sock = -1;
     for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
-        sock = ::socket(ai->ai_family, ai->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        ai->ai_protocol);
+        sock = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (sock < 0) {
             continue;
         }
+        ::fcntl(sock, F_SETFD, FD_CLOEXEC);
+        ::fcntl(sock, F_SETFL, O_NONBLOCK);
 #if defined(__linux__)
         if (ai->ai_family == AF_INET) {
             const int mode = IP_PMTUDISC_DONT;

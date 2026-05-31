@@ -4,11 +4,13 @@
 #include "control/Codec.h"
 #include "control/ControlPlaneClient.h"
 #include "control/Journal.h"
+#include "control/StreamConn.h"
 #include "frontend/Frontend.h"
 #include "frontend/Pack.h"
 #include "proto/FrameHeader.h"
 #include "proto/HandshakeDatagram.h"
 #include "proto/SessionToken.h"
+#include "schema/SchemaLoader.h"
 #include "sensors/InputState.h"
 
 #include <cube/CubeApp.h>
@@ -187,7 +189,7 @@ RemoteBackend::RemoteBackend(std::string adminSocketPath, std::string frameHost,
 
 int RemoteBackend::run(CubeApp& app) {
     // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
-    ControlPlaneClient client{SeqpacketConn::connect(adminSocketPath_)};
+    ControlPlaneClient client{std::make_unique<StreamConn>(StreamConn::connect(adminSocketPath_))};
     const FrameSocket frameSock = FrameSocket::connect(frameHost_);
 
     const proto::SessionTokenBytes token = proto::generateSessionToken();
@@ -209,6 +211,10 @@ int RemoteBackend::run(CubeApp& app) {
     }
 
     Frontend& frontend = app.frontendInternal();
+    // Seed schema defaults first so every param has a value even when cubed
+    // doesn't know the app yet (ENOAPP — schema/manifest not installed on Pi).
+    seedFromSchemaFile(*frontend.paramStore());
+    // Override with live values from cubed if available.
     client.fetchInitialParams(app.name(), *frontend.paramStore());
     app.onStart();  // setup-phase: exceptions propagate
 

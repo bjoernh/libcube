@@ -117,7 +117,7 @@ LocalBackend::LocalBackend(std::string socketPath) : socketPath_(std::move(socke
 
 int LocalBackend::run(CubeApp& app) {
     // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
-    ControlPlaneClient client{SeqpacketConn::connect(socketPath_)};
+    ControlPlaneClient client{std::make_unique<SeqpacketConn>(SeqpacketConn::connect(socketPath_))};
     client.handshake(app.name());
 
     BufferPool pool = BufferPool::create();

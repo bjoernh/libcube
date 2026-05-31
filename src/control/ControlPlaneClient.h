@@ -1,25 +1,29 @@
 #pragma once
 
 #include "Codec.h"
+#include "ConnIface.h"
 #include "Messages.h"
-#include "SeqpacketConn.h"
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace cube::detail {
 
-/// Owns the SEQPACKET control connection to cubed and the request/response
-/// correlation. Setup-phase calls are synchronous; after setup the LocalBackend
-/// drives `receive()` from the I/O thread.
+/// Owns a control connection to cubed and the request/response correlation.
+/// The connection is type-erased via ConnIface so the same client works over
+/// SeqpacketConn (/run/cube/ctl, local apps) and StreamConn (/run/cube/admin,
+/// remote dev clients via SSH-forwarded Unix socket).
+/// Setup-phase calls are synchronous; after setup the backend drives
+/// `receive()` from the I/O thread.
 class ControlPlaneClient {
 public:
     static constexpr std::string_view kProtocolVersion = "1.0";
 
-    explicit ControlPlaneClient(SeqpacketConn conn) noexcept;
+    explicit ControlPlaneClient(std::unique_ptr<ConnIface> conn) noexcept;
 
     /// Full setup handshake: hello + register{mode}. `mode` is "local" for the
     /// LocalBackend (the production Pi path), "remote" for the RemoteBackend
@@ -62,7 +66,7 @@ public:
     /// std::nullopt on EOF or transport error.
     [[nodiscard]] std::optional<Inbound> receive() noexcept;
 
-    [[nodiscard]] int fd() const noexcept { return conn_.fd(); }
+    [[nodiscard]] int fd() const noexcept { return conn_ ? conn_->fd() : -1; }
 
     /// Half-close the socket so a blocked `receive()` on the I/O thread
     /// returns EOF, allowing a clean shutdown.
@@ -74,7 +78,7 @@ private:
     WireResponse request(std::uint64_t id, std::string_view payload,
                          std::optional<int> ancillaryFd, std::string_view what);
 
-    SeqpacketConn conn_;
+    std::unique_ptr<ConnIface> conn_;
     std::uint64_t nextId_{1};
     bool loggedDescribeFallback_{false};
 };

@@ -75,16 +75,27 @@ add_library(cube SHARED
 target_include_directories(cube PRIVATE src)
 target_link_libraries(cube PRIVATE PkgConfig::SDL2 cube_third_party)
 
+# Sources required by the remote backend — compile on all Unix platforms
+# (macOS for dev, Linux for production).
+if(UNIX)
+    target_sources(cube PRIVATE
+        src/control/ControlPlaneClient.cpp
+        src/control/Journal.cpp
+        src/control/StreamConn.cpp
+        src/backend/RemoteBackend.cpp
+        src/backend/FrameSocket.cpp
+        src/proto/SessionToken.cpp
+    )
+    find_package(Threads REQUIRED)
+    target_link_libraries(cube PRIVATE Threads::Threads)
+endif()
+
+# Sources that are Linux-only (memfd / SCM_RIGHTS / IIO / SEQPACKET ctl socket).
 if(UNIX AND NOT APPLE)
     target_sources(cube PRIVATE
         src/control/SeqpacketConn.cpp
         src/control/BufferPool.cpp
-        src/control/ControlPlaneClient.cpp
-        src/control/Journal.cpp
         src/backend/LocalBackend.cpp
-        src/backend/RemoteBackend.cpp
-        src/backend/FrameSocket.cpp
-        src/proto/SessionToken.cpp
         src/sensors/Imu.cpp
     )
     pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
@@ -92,8 +103,6 @@ if(UNIX AND NOT APPLE)
         target_compile_definitions(cube PRIVATE LIBCUBE_HAVE_SYSTEMD)
         target_link_libraries(cube PRIVATE PkgConfig::SYSTEMD)
     endif()
-    find_package(Threads REQUIRED)
-    target_link_libraries(cube PRIVATE Threads::Threads)
 endif()
 add_library(cube::cube ALIAS cube)
 

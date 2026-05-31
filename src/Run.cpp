@@ -1,8 +1,8 @@
+#include "backend/RemoteBackend.h"
 #include "backend/SdlBackend.h"
 
 #if defined(__linux__)
 #include "backend/LocalBackend.h"
-#include "backend/RemoteBackend.h"
 #endif
 
 #include <cube/CubeApp.h>
@@ -81,7 +81,7 @@ enum class BackendKind : std::uint8_t { sdl, local, remote };
     throw ConfigError{"unsupported CUBE_HOST / CUBE_FRAME_HOST combination"};
 }
 
-[[nodiscard]] std::string localSocketPath() {
+[[nodiscard]] std::string adminSocketPath() {
     const char* host = envOrNull("CUBE_HOST");
     return host != nullptr ? std::string{host} : std::string{"/run/cube/ctl"};
 }
@@ -97,16 +97,12 @@ enum class BackendKind : std::uint8_t { sdl, local, remote };
         return std::make_unique<detail::SdlBackend>();
     case BackendKind::local:
 #if defined(__linux__)
-        return std::make_unique<detail::LocalBackend>(localSocketPath());
+        return std::make_unique<detail::LocalBackend>(adminSocketPath());
 #else
         throw ConfigError{"LocalBackend is Linux-only"};
 #endif
     case BackendKind::remote:
-#if defined(__linux__)
-        return std::make_unique<detail::RemoteBackend>(localSocketPath(), remoteFrameHost());
-#else
-        throw ConfigError{"RemoteBackend is Linux-only"};
-#endif
+        return std::make_unique<detail::RemoteBackend>(adminSocketPath(), remoteFrameHost());
     }
     throw ConfigError{"internal: unreachable backend kind"};
 }
@@ -139,13 +135,9 @@ int run(CubeApp& app) {
 }
 
 void publishStats(bool enabled) noexcept {
-#if defined(__linux__)
     // Toggles the RemoteBackend's 1 Hz client.stats emitter. The other backends
     // ignore the flag (no remote stats channel).
     detail::setStatsEnabled(enabled);
-#else
-    (void)enabled;
-#endif
 }
 
 // Suppress unused-constant warnings if these get optimized away.
