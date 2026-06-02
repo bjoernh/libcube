@@ -25,7 +25,7 @@ inline constexpr std::size_t kStripBytes = kStripPixels * sizeof(std::uint16_t);
 }
 
 /// Pack six 64×64 RGB888 face buffers into one 384×64 RGB565 strip.
-/// Face order, left to right: front | right | back | left | top | bottom.
+/// Face order, left to right: left | front | right | back | top | bottom.
 /// `out` must point to `kStripPixels` `uint16_t`s.
 void packStripRGB565(const std::array<Screen, 6>& faces, std::span<std::uint16_t> out) noexcept;
 

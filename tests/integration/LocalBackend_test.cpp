@@ -35,6 +35,10 @@ using nlohmann::json;
 
 constexpr int kFrames = 8;
 
+// Packed strip face order is left | front | right | back | top | bottom, each
+// face 64 px wide. The front face therefore starts at strip column 64.
+constexpr std::size_t kFrontFaceStripOffset = 64;
+
 // ── A test app that paints a known colour and stops after kFrames ────────────
 class PaintApp final : public cube::CubeApp {
 public:
@@ -107,7 +111,7 @@ public:
     [[nodiscard]] const std::string& path() const { return path_; }
     [[nodiscard]] int presentCount() const { return presents_.load(); }
     [[nodiscard]] int bufferRegisterCount() const { return static_cast<int>(bufferFds_.size()); }
-    [[nodiscard]] std::uint16_t firstFramePixel0() const { return firstPixel0_.load(); }
+    [[nodiscard]] std::uint16_t frontFacePixel() const { return frontFacePixel_.load(); }
     [[nodiscard]] bool sawValidFds() const { return allFdsValid_.load(); }
 
     void serve() {
@@ -227,7 +231,7 @@ private:
         if (map == MAP_FAILED) {
             return;
         }
-        firstPixel0_ = static_cast<const std::uint16_t*>(map)[0];
+        frontFacePixel_ = static_cast<const std::uint16_t*>(map)[kFrontFaceStripOffset];
         ::munmap(map, cube::detail::kStripBytes);
     }
 
@@ -237,7 +241,7 @@ private:
     int connFd_{-1};
     std::map<std::uint32_t, int> bufferFds_;
     std::atomic<int> presents_{0};
-    std::atomic<std::uint16_t> firstPixel0_{0};
+    std::atomic<std::uint16_t> frontFacePixel_{0};
     std::atomic<bool> allFdsValid_{true};
     bool injectParam_{false};
     bool injectInput_{false};
@@ -357,10 +361,10 @@ TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {
     EXPECT_EQ(fake.bufferRegisterCount(), 3);  // three framebuffers registered
     EXPECT_TRUE(fake.sawValidFds());           // each carried an fd via SCM_RIGHTS
     EXPECT_GE(fake.presentCount(), 1);         // frames were submitted
-    // The app painted front-face pixel (0,0) red; in the packed strip that is
-    // strip pixel 0, RGB565 red == 0xF800. This proves the whole pipeline:
-    // app draw → pack → shared memory → cubed reads it.
-    EXPECT_EQ(fake.firstFramePixel0(), 0xF800);
+    // The app painted front-face pixel (0,0) red; front is the second face in
+    // the packed strip (offset 64), and RGB565 red == 0xF800. This proves the
+    // whole pipeline: app draw → pack → shared memory → cubed reads it.
+    EXPECT_EQ(fake.frontFacePixel(), 0xF800);
 }
 
 }  // namespace

@@ -104,8 +104,8 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
 /// Snapshot the app's six faces and pack them into `dst` as RGB565.
 void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
     const std::array<Screen, 6> faces = {
-        app.screen(ScreenNumber::front), app.screen(ScreenNumber::right),
-        app.screen(ScreenNumber::back),  app.screen(ScreenNumber::left),
+        app.screen(ScreenNumber::left),  app.screen(ScreenNumber::front),
+        app.screen(ScreenNumber::right), app.screen(ScreenNumber::back),
         app.screen(ScreenNumber::top),   app.screen(ScreenNumber::bottom),
     };
     packStripRGB565(faces, dst);
