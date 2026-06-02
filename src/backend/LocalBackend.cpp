@@ -2,6 +2,7 @@
 
 #include "control/BufferPool.h"
 #include "control/ControlPlaneClient.h"
+#include "control/SeqpacketConn.h"
 #include "control/Journal.h"
 #include "frontend/Frontend.h"
 #include "frontend/Pack.h"
@@ -14,6 +15,7 @@
 #include <array>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <mutex>
 #include <span>
@@ -47,6 +49,26 @@ void applyInputCode(std::string_view code, std::int32_t value) {
         in.feedHatX(value);
     } else if (code == "abs_hat0y") {
         in.feedHatY(value);
+    } else if (code == "abs_x") {
+        float val = 0.0F;
+        if (value >= 0 && value <= 255) {
+            val = static_cast<float>(value - 127) / 127.0F;
+        } else {
+            val = static_cast<float>(value) / kAbsNorm;
+        }
+        in.feedAxis(Axis::LeftX, val);
+        in.feedButton(Btn::DPadLeft, val < -0.5F);
+        in.feedButton(Btn::DPadRight, val > 0.5F);
+    } else if (code == "abs_y") {
+        float val = 0.0F;
+        if (value >= 0 && value <= 255) {
+            val = static_cast<float>(value - 127) / 127.0F;
+        } else {
+            val = static_cast<float>(value) / kAbsNorm;
+        }
+        in.feedAxis(Axis::LeftY, val);
+        in.feedButton(Btn::DPadUp, val < -0.5F);
+        in.feedButton(Btn::DPadDown, val > 0.5F);
     } else if (const auto btn = btnFromWireName(code)) {
         in.feedButton(*btn, value != 0);
     } else if (const auto axis = axisFromWireName(code)) {
@@ -54,8 +76,13 @@ void applyInputCode(std::string_view code, std::int32_t value) {
     }
 }
 
-/// Drain inbound messages until EOF / app.stopped. Runs on the I/O thread.
-void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
+/// Drain inbound messages until EOF / app.stopped (for *this* app). Runs on
+/// the I/O thread. `self_name` is this app's registered name: `app.stopped`
+/// is a broadcast lifecycle notification cubed fans out to every connection,
+/// so a persistent app (e.g. the launcher) must ignore stops for *other*
+/// apps and only tear down when it is itself the one being stopped.
+void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
+            const std::string& self_name) {
     while (true) {
         auto inbound = client.receive();
         if (!inbound.has_value()) {
@@ -83,19 +110,41 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
         } else if (const auto* ie = std::get_if<EvInputEvent>(&ev)) {
             applyInputCode(ie->code, ie->value);
         } else if (const auto* is = std::get_if<EvInputSnapshot>(&ev)) {
+            // cubed emits a snapshot on focus gain and on (re)connect; a named
+            // device means a controller is present, so treat it as connected.
+            // This is the focus-gain path, where no fresh device_state precedes
+            // the snapshot.
+            if (!is->device.empty()) {
+                globalInput().setConnected(true);
+            }
             for (const auto& [code, val] : is->keys) {
                 applyInputCode(code, val);
             }
             for (const auto& [code, val] : is->abs) {
                 applyInputCode(code, val);
             }
+        } else if (const auto* ds = std::get_if<EvInputDeviceState>(&ev)) {
+            // Authoritative controller connect/disconnect (SYS §5.7.1). Without
+            // this, connected_ is stuck at its disconnected default under cubed
+            // and every Joystick::isConnected() returns false on the cube even
+            // with a pad attached.
+            globalInput().setConnected(ds->connected);
+            if (!ds->connected) {
+                globalInput().clearEdges();
+            }
         } else if (std::holds_alternative<EvInputDropped>(ev)) {
             globalInput().clearEdges();
-        } else if (std::holds_alternative<EvAppStopped>(ev)) {
-            const std::lock_guard<std::mutex> lock(shared.mutex);
-            shared.shutdown = true;
-            shared.cv.notify_all();
-            return;
+        } else if (const auto* stopped = std::get_if<EvAppStopped>(&ev)) {
+            // Only a stop targeting *this* app means "tear down". Broadcasts
+            // about other apps stopping are informational and must be ignored
+            // (otherwise the persistent launcher exits the moment any app it
+            // launched is stopped — e.g. by single-foreground replacement).
+            if (stopped->app == self_name) {
+                const std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.shutdown = true;
+                shared.cv.notify_all();
+                return;
+            }
         }
         // present.displayed / power.state: ignored in Wave B (latency lands later).
     }
@@ -118,7 +167,14 @@ LocalBackend::LocalBackend(std::string socketPath) : socketPath_(std::move(socke
 int LocalBackend::run(CubeApp& app) {
     // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
     ControlPlaneClient client{std::make_unique<SeqpacketConn>(SeqpacketConn::connect(socketPath_))};
-    client.handshake(app.name());
+    std::string mode = "local";
+    const char* env_mode = std::getenv("CUBE_REGISTRATION_MODE");
+    if (env_mode != nullptr && env_mode[0] != '\0') {
+        mode = env_mode;
+    } else if (app.name() == "launcher") {
+        mode = "dev";
+    }
+    client.handshake(app.name(), mode);
 
     BufferPool pool = BufferPool::create();
     for (std::size_t i = 0; i < pool.count(); ++i) {
@@ -136,7 +192,8 @@ int LocalBackend::run(CubeApp& app) {
     Shared shared;
     shared.pool = &pool;
 
-    std::thread io([&] { ioLoop(client, shared, *frontend.paramStore()); });
+    std::string self_name{app.name()};
+    std::thread io([&] { ioLoop(client, shared, *frontend.paramStore(), self_name); });
 
     int exit_code = 0;
     std::uint64_t seq = 0;

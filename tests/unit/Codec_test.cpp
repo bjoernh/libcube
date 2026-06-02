@@ -182,6 +182,18 @@ TEST(Codec, decodeInputSnapshot) {
     EXPECT_EQ(s.abs.at("ABS_X"), -100);
 }
 
+TEST(Codec, decodeInputDeviceState) {
+    const auto on = decodeEventOrFail(
+        R"({"event":"input.device_state","device":"8BitDo SN30 Pro","connected":true})");
+    const auto& s = std::get<cube::detail::EvInputDeviceState>(on);
+    EXPECT_EQ(s.device, "8BitDo SN30 Pro");
+    EXPECT_TRUE(s.connected);
+
+    const auto off = decodeEventOrFail(
+        R"({"event":"input.device_state","device":"8BitDo SN30 Pro","connected":false})");
+    EXPECT_FALSE(std::get<cube::detail::EvInputDeviceState>(off).connected);
+}
+
 TEST(Codec, decodePowerStateAndAppStopped) {
     const auto p = decodeEventOrFail(R"({"event":"power.state","state":"blanked"})");
     EXPECT_EQ(std::get<cube::detail::EvPowerState>(p).state, "blanked");

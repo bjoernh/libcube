@@ -65,8 +65,8 @@ std::atomic<bool> g_statsEnabled{false};  // NOLINT(cppcoreguidelines-avoid-non-
 /// Snapshot the app's six faces and pack them into `dst` as RGB565.
 void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
     const std::array<Screen, 6> faces = {
-        app.screen(ScreenNumber::front), app.screen(ScreenNumber::right),
-        app.screen(ScreenNumber::back),  app.screen(ScreenNumber::left),
+        app.screen(ScreenNumber::left),  app.screen(ScreenNumber::front),
+        app.screen(ScreenNumber::right), app.screen(ScreenNumber::back),
         app.screen(ScreenNumber::top),   app.screen(ScreenNumber::bottom),
     };
     packStripRGB565(faces, dst);
@@ -89,7 +89,12 @@ void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
 /// I/O thread (spawned only after the synchronous bound-wait completes, so the
 /// admin socket stays single-reader during setup). Every received message
 /// counts as remote liveness; present.displayed acks the render thread.
-void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
+///
+/// `self_name` is this app's registered name: `app.stopped` is a broadcast
+/// cubed fans out to every connection, so we only tear down when *this* app
+/// is the one being stopped (not when some other app stops).
+void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
+            const std::string& self_name) {
     while (true) {
         auto inbound = client.receive();
         if (!inbound.has_value()) {
@@ -114,10 +119,14 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store) {
             store.set(pc->key, pc->value);
         } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
             store.setMany(psc->values);
-        } else if (std::holds_alternative<EvAppStopped>(ev)) {
-            shared.shutdown = true;
-            shared.cv.notify_all();
-            return;
+        } else if (const auto* stopped = std::get_if<EvAppStopped>(&ev)) {
+            // Only a stop targeting *this* app means "tear down"; broadcasts
+            // about other apps stopping are informational (see LocalBackend).
+            if (stopped->app == self_name) {
+                shared.shutdown = true;
+                shared.cv.notify_all();
+                return;
+            }
         }
         // Other events (input, power, …) still count as liveness above.
     }
@@ -225,10 +234,10 @@ int RemoteBackend::run(CubeApp& app) {
     shared.hardLiveness = timeouts_.hardLiveness;
     shared.lastRemoteEvent = steady_clock::now();
 
-    std::thread io([&] { ioLoop(client, shared, *frontend.paramStore()); });
+    std::string self_name{app.name()};
+    std::thread io([&] { ioLoop(client, shared, *frontend.paramStore(), self_name); });
     std::thread watchdog([&] { watchdogLoop(shared); });
-    std::string appName{app.name()};
-    std::thread stats([&] { statsLoop(client, shared, appName); });
+    std::thread stats([&] { statsLoop(client, shared, self_name); });
 
     // We pace at effective inflight=1: send a frame, then wait up to 250ms for
     // a present.displayed ack before sending the next (the soft window keeps us

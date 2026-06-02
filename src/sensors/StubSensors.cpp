@@ -6,14 +6,13 @@
 //   - Imu      → Linux IIO sysfs reader / macOS no-op.
 //   - Audio    → SDL2 audio / CoreAudio via SDL.
 //   - Midi     → RtMidi.
-//   - Players::selectMenu → in-loop draw routine driving the app.
+// (GameStartMenu is a real implementation in src/GameStartMenu.cpp, not a stub.)
 
 #include <cube/Audio.h>
 #include <cube/CubeApp.h>
 #include <cube/Imu.h>
 #include <cube/Joystick.h>
 #include <cube/Midi.h>
-#include <cube/Players.h>
 
 namespace cube {
 
@@ -42,12 +41,5 @@ bool Midi::isAvailable() const noexcept { return false; }
 bool Midi::poll(Event& /*out*/) noexcept { return false; }
 
 // NOLINTEND(readability-convert-member-functions-to-static)
-
-// ── Players::selectMenu (Wave A no-op: returns default 1 player) ───────────
-namespace players {
-SelectResult selectMenu(CubeApp& /*app*/, int min, int /*max*/, Color /*highlight*/) {
-    return SelectResult{.count = min, .cancelled = false};
-}
-}  // namespace players
 
 }  // namespace cube

@@ -1,3 +1,11 @@
+libcube (2.0.1) unstable; urgency=medium
+
+  * Fix panel face packing order for cube 2.0 hardware: horizontal panels
+    were shifted one position (Left showed Front, Front showed Right, etc.).
+    New strip order: left | front | right | back | top | bottom.
+
+ -- Björn Hauffe <oss@64b.de>  Sun, 01 Jun 2026 11:30:00 +0200
+
 libcube (2.0.0) unstable; urgency=medium
 
   * Initial Debian packaging for libcube (Cube 2.0 C++ client library).

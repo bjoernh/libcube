@@ -62,6 +62,13 @@ struct EvInputSnapshot {
 struct EvInputDropped {
     std::uint64_t since_seq{0};
 };
+/// Controller connect/disconnect notification (SYS §5.7.1). `connected:false`
+/// on physical removal; `connected:true` on (re)connect, followed by an
+/// `input.snapshot` of the current button/axis state.
+struct EvInputDeviceState {
+    std::string device;
+    bool connected{false};
+};
 struct EvPowerState {
     std::string state;  // "active" / "blanked"
 };
@@ -81,8 +88,8 @@ struct EvUnknown {
 
 using WireEvent =
     std::variant<EvPresentDisplayed, EvBufferRelease, EvParamChanged, EvParamsChanged,
-                 EvInputEvent, EvInputSnapshot, EvInputDropped, EvPowerState, EvAppStopped,
-                 EvFrameStreamBound, EvUnknown>;
+                 EvInputEvent, EvInputSnapshot, EvInputDropped, EvInputDeviceState,
+                 EvPowerState, EvAppStopped, EvFrameStreamBound, EvUnknown>;
 
 /// A decoded inbound message is either a response or an event.
 using Inbound = std::variant<WireResponse, WireEvent>;

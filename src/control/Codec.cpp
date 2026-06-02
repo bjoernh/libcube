@@ -47,6 +47,9 @@ using nlohmann::json;
     const auto i32 = [&](const char* k) -> std::int32_t {
         return j.contains(k) && j.at(k).is_number() ? j.at(k).get<std::int32_t>() : 0;
     };
+    const auto boolean = [&](const char* k) -> bool {
+        return j.contains(k) && j.at(k).is_boolean() && j.at(k).get<bool>();
+    };
 
     if (name == "present.displayed") {
         return EvPresentDisplayed{.seq = u64("seq"), .buffer_id = u32("buffer_id")};
@@ -99,6 +102,9 @@ using nlohmann::json;
     }
     if (name == "input.dropped") {
         return EvInputDropped{.since_seq = u64("since_seq")};
+    }
+    if (name == "input.device_state") {
+        return EvInputDeviceState{.device = str("device"), .connected = boolean("connected")};
     }
     if (name == "power.state") {
         return EvPowerState{.state = str("state")};

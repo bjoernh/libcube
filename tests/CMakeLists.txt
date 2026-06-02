@@ -9,6 +9,7 @@ set(LIBCUBE_TEST_SOURCES
     unit/Screen_test.cpp
     unit/CubeApp_test.cpp
     unit/CubeAppGeometry_test.cpp
+    unit/GameStartMenu_test.cpp
     unit/Pack_test.cpp
     unit/Proto_test.cpp
     unit/Codec_test.cpp

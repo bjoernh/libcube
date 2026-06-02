@@ -228,8 +228,8 @@ int SdlBackend::run(CubeApp& app) {
 
         if (running) {
             const std::array<Screen, 6> snapshot = {
-                app.screen(ScreenNumber::front), app.screen(ScreenNumber::right),
-                app.screen(ScreenNumber::back),  app.screen(ScreenNumber::left),
+                app.screen(ScreenNumber::left),  app.screen(ScreenNumber::front),
+                app.screen(ScreenNumber::right), app.screen(ScreenNumber::back),
                 app.screen(ScreenNumber::top),   app.screen(ScreenNumber::bottom),
             };
             packStripRGB565(snapshot, strip);

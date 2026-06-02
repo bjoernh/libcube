@@ -225,7 +225,7 @@ TEST(CubedProtocol, SeedDescribeGetAllThenParamAndParamsChanged) {
     // ── App connection: hello + register{mode:"dev"} (implicit subscribe) ────
     SeqpacketConn appConn = SeqpacketConn::connect(cubed.ctl());
     setRecvTimeout(appConn.fd());
-    ControlPlaneClient client{std::move(appConn)};
+    ControlPlaneClient client{std::make_unique<SeqpacketConn>(std::move(appConn))};
     // "dev" registers without an app-supervisor focus (which a standalone cubed
     // has none of) and implicitly subscribes us to our own app's param events.
     client.handshake("rainbow", "dev");

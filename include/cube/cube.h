@@ -7,12 +7,12 @@
 #include <cube/CubeApp.h>
 #include <cube/Errors.h>
 #include <cube/Font.h>
+#include <cube/GameStartMenu.h>
 #include <cube/Geometry.h>
 #include <cube/Imu.h>
 #include <cube/Joystick.h>
 #include <cube/Midi.h>
 #include <cube/Params.h>
-#include <cube/Players.h>
 #include <cube/Run.h>
 #include <cube/Screen.h>
 #include <cube/Version.h>

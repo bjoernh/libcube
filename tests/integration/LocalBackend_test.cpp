@@ -108,6 +108,15 @@ public:
     // ahead of the release that unblocks later render frames.
     void enableInputInjection() { injectInput_ = true; }
 
+    // Emit one input.device_state {connected:true} on the first present, so the
+    // I/O thread marks the global InputState connected before later frames run.
+    void enableDeviceStateInjection() { injectDeviceState_ = true; }
+
+    // Emit one app.stopped naming a *different* app on the first present. A
+    // persistent app (e.g. the launcher) must ignore this broadcast and keep
+    // running — only a stop naming itself means "tear down".
+    void enableForeignStopInjection() { injectForeignStop_ = true; }
+
     [[nodiscard]] const std::string& path() const { return path_; }
     [[nodiscard]] int presentCount() const { return presents_.load(); }
     [[nodiscard]] int bufferRegisterCount() const { return static_cast<int>(bufferFds_.size()); }
@@ -162,6 +171,12 @@ public:
                     }
                     if (injectInput_) {
                         sendInputEvent();
+                    }
+                    if (injectDeviceState_) {
+                        sendDeviceState(true);
+                    }
+                    if (injectForeignStop_) {
+                        sendForeignAppStopped();
                     }
                 }
                 ++presents_;
@@ -221,6 +236,14 @@ private:
                       {"code", "btn_a"},
                       {"value", 1}});
     }
+    void sendForeignAppStopped() {
+        sendJson(json{{"event", "app.stopped"}, {"app", "someotherapp"}});
+    }
+    void sendDeviceState(bool connected) {
+        sendJson(json{{"event", "input.device_state"},
+                      {"device", "8BitDo SN30 Pro"},
+                      {"connected", connected}});
+    }
 
     void sampleFrame(std::uint32_t bid) {
         const auto it = bufferFds_.find(bid);
@@ -245,6 +268,8 @@ private:
     std::atomic<bool> allFdsValid_{true};
     bool injectParam_{false};
     bool injectInput_{false};
+    bool injectForeignStop_{false};
+    bool injectDeviceState_{false};
 };
 
 // Records the highest param-snapshot seq and value it ever sees, so the test
@@ -343,6 +368,48 @@ TEST(LocalBackendIntegration, inputEventReachesRunningApp) {
     EXPECT_TRUE(app.sawHeld());   // and held thereafter
 }
 
+// Reads Joystick::isConnected() each frame so the test can assert that a cubed
+// input.device_state {connected:true} flips the app-visible connection flag.
+// Regression for the "0-player" bug: LocalBackend used to ignore device_state,
+// so isConnected() was stuck false on hardware and games that gate input on it
+// (Snake, Breakout3D, PortalCube) ran all-AI even with a pad attached.
+class ConnectionObserverApp final : public cube::CubeApp {
+public:
+    ConnectionObserverApp() : cube::CubeApp("itest", 120) {}
+    bool loop() override {
+        screen(cube::ScreenNumber::front).setPixel(0, 0, cube::Color::red());
+        if (joystick_.isConnected()) {
+            sawConnected_ = true;
+        }
+        return ++frame_ < kFrames;
+    }
+    [[nodiscard]] bool sawConnected() const { return sawConnected_; }
+
+private:
+    cube::Joystick joystick_;
+    int frame_{0};
+    bool sawConnected_{false};
+};
+
+TEST(LocalBackendIntegration, deviceStateConnectedReachesRunningApp) {
+    FakeCubed fake;
+    fake.enableDeviceStateInjection();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    ConnectionObserverApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(app.sawConnected());  // device_state{connected:true} reached Joystick
+}
+
 TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {
     FakeCubed fake;
     std::thread server([&] { fake.serve(); });
@@ -365,6 +432,31 @@ TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {
     // the packed strip (offset 64), and RGB565 red == 0xF800. This proves the
     // whole pipeline: app draw → pack → shared memory → cubed reads it.
     EXPECT_EQ(fake.frontFacePixel(), 0xF800);
+}
+
+// Regression: a broadcast `app.stopped` naming a *different* app must NOT tear
+// down this app. cubed fans `app.stopped{X}` out to every connection, so when
+// one app is stopped (e.g. by single-foreground replacement) the persistent
+// launcher would otherwise suicide. With the fix, the app ignores the foreign
+// stop and runs to its own natural completion (kFrames).
+TEST(LocalBackendIntegration, foreignAppStoppedDoesNotShutDownApp) {
+    FakeCubed fake;
+    fake.enableForeignStopInjection();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    PaintApp app;  // name "itest"; the injected stop names "someotherapp"
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    // Ran to completion under its own loop (not cut to ~1 frame by the stop).
+    EXPECT_GE(fake.presentCount(), kFrames - 1);
 }
 
 }  // namespace

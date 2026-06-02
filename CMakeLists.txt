@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(libcube
-    VERSION 2.0.0
+    VERSION 2.0.1
     DESCRIPTION "Cube 2.0 application library"
     LANGUAGES CXX
 )
@@ -57,6 +57,7 @@ add_library(cube SHARED
     src/Font.cpp
     src/Screen.cpp
     src/CubeApp.cpp
+    src/GameStartMenu.cpp
     src/Params.cpp
     src/ParamStore.cpp
     src/Run.cpp
@@ -108,7 +109,7 @@ add_library(cube::cube ALIAS cube)
 
 set_target_properties(cube PROPERTIES
     SOVERSION 2
-    VERSION   2.0.0
+    VERSION   2.0.1
     POSITION_INDEPENDENT_CODE ON
 )
 
