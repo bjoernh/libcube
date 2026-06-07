@@ -27,9 +27,10 @@ namespace {
 // can be uploaded straight to GL as a 64×64 GL_RGB image with no conversion.
 static_assert(sizeof(Color) == 3, "Screen pixels must be tightly packed RGB888 for GL upload");
 
-constexpr float kInset = 0.92F;        // face fill fraction → dark seams between faces
+constexpr float kInset = 0.97F;        // face fill fraction → narrow seams between faces
 constexpr float kGlowScale = 1.06F;    // additive halo slightly larger than the face
 constexpr float kGlowAlpha = 0.22F;    // faint approximate glow (real bloom needs shaders)
+constexpr float kFrameColor = 0.08F;   // dark opaque frame filling the inter-panel gap
 constexpr int kGridCellPx = 8;         // grid-overlay texels per LED cell
 constexpr int kGridLinePx = 1;         // grid-line thickness in texels
 
@@ -89,7 +90,7 @@ CubeSimPresenter::CubeSimPresenter() {
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_TEXTURE_2D);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
+    glClearColor(0.35F, 0.35F, 0.35F, 1.0F);
 
     glGenTextures(static_cast<GLsizei>(faceTex_.size()), faceTex_.data());
     for (const unsigned int tex : faceTex_) {
@@ -192,6 +193,21 @@ void CubeSimPresenter::drawScene() noexcept {
         glBindTexture(GL_TEXTURE_2D, faceTex_[f]);
         drawQuad(cubeFaceQuad(order[f]), kInset);
     }
+
+    // Frame pass: opaque dark panel surround filling the inter-panel gap so the
+    // camera can never see through to the background. Drawn at full face size,
+    // coplanar with the (smaller) content quad already drawn; a polygon offset
+    // deterministically biases it behind the content so the depth test confines
+    // it to the gap without per-pixel z-fighting flicker at grazing angles.
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.0F, 1.0F);
+    glColor4f(kFrameColor, kFrameColor, kFrameColor, 1.0F);
+    for (const ScreenNumber face : order) {
+        drawQuad(cubeFaceQuad(face), 1.0F);
+    }
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_TEXTURE_2D);
 
     // Grid pass: dark per-LED seams, blended over the content (no depth write).
     glEnable(GL_BLEND);
