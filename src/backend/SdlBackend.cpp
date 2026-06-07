@@ -1,7 +1,10 @@
 #include "SdlBackend.h"
 
+#include "backend/CubeSimPresenter.h"
+#include "backend/SdlPresenter.h"
+#include "backend/StripPresenter.h"
+#include "backend/cube_sim/SdlMode.h"
 #include "frontend/Frontend.h"
-#include "frontend/Pack.h"
 #include "schema/SchemaLoader.h"
 #include "sensors/InputState.h"
 
@@ -13,29 +16,16 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace cube::detail {
 
 namespace {
-
-constexpr int kDefaultScale = 4;
-
-int readScale() noexcept {
-    const char* env = std::getenv("CUBE_SDL_SCALE");
-    if (env == nullptr) {
-        return kDefaultScale;
-    }
-    char* end = nullptr;
-    const long v = std::strtol(env, &end, 10);
-    if (end == env || v <= 0 || v > 16) {
-        return kDefaultScale;
-    }
-    return static_cast<int>(v);
-}
 
 class SdlSession {
 public:
@@ -49,64 +39,6 @@ public:
     SdlSession(SdlSession&&) = delete;
     SdlSession& operator=(SdlSession&&) = delete;
     ~SdlSession() { SDL_Quit(); }
-};
-
-class SdlWindowSet {
-public:
-    SdlWindowSet() {
-        const int scale = readScale();
-        window_ =
-            SDL_CreateWindow("cube", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                             kStripWidth * scale, kStripHeight * scale, SDL_WINDOW_SHOWN);
-        if (window_ == nullptr) {
-            throw ConfigError{std::string{"SDL_CreateWindow failed: "} + SDL_GetError()};
-        }
-        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
-        if (renderer_ == nullptr) {
-            renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
-        }
-        if (renderer_ == nullptr) {
-            SDL_DestroyWindow(window_);
-            throw ConfigError{std::string{"SDL_CreateRenderer failed: "} + SDL_GetError()};
-        }
-        SDL_RenderSetLogicalSize(renderer_, kStripWidth, kStripHeight);
-        texture_ =
-            SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
-                              kStripWidth, kStripHeight);
-        if (texture_ == nullptr) {
-            SDL_DestroyRenderer(renderer_);
-            SDL_DestroyWindow(window_);
-            throw ConfigError{std::string{"SDL_CreateTexture failed: "} + SDL_GetError()};
-        }
-    }
-    SdlWindowSet(const SdlWindowSet&) = delete;
-    SdlWindowSet& operator=(const SdlWindowSet&) = delete;
-    SdlWindowSet(SdlWindowSet&&) = delete;
-    SdlWindowSet& operator=(SdlWindowSet&&) = delete;
-    ~SdlWindowSet() {
-        if (texture_ != nullptr) {
-            SDL_DestroyTexture(texture_);
-        }
-        if (renderer_ != nullptr) {
-            SDL_DestroyRenderer(renderer_);
-        }
-        if (window_ != nullptr) {
-            SDL_DestroyWindow(window_);
-        }
-    }
-
-    void present(std::span<const std::uint16_t> strip) noexcept {
-        SDL_UpdateTexture(texture_, nullptr, strip.data(),
-                          static_cast<int>(kStripWidth * sizeof(std::uint16_t)));
-        SDL_RenderClear(renderer_);
-        SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
-        SDL_RenderPresent(renderer_);
-    }
-
-private:
-    SDL_Window* window_{nullptr};
-    SDL_Renderer* renderer_{nullptr};
-    SDL_Texture* texture_{nullptr};
 };
 
 constexpr float kAxisNorm = 32767.0F;
@@ -152,23 +84,33 @@ void feedSdlAxis(std::uint8_t axis, std::int16_t raw) noexcept {
     }
 }
 
+// Build the cube-simulator presenter, falling back to the flat strip if the
+// requested mode is the cube but its OpenGL context cannot be created.
+std::unique_ptr<SdlPresenter> makePresenter() {
+    if (chooseSdlMode(std::getenv("CUBE_SDL_MODE"), /*glAvailable=*/true) == SdlMode::Strip) {
+        return std::make_unique<StripPresenter>();
+    }
+    try {
+        return std::make_unique<CubeSimPresenter>();
+    } catch (const std::exception& e) {
+        std::cerr << "libcube: cube simulator unavailable (" << e.what()
+                  << "); falling back to flat strip view\n";
+        return std::make_unique<StripPresenter>();
+    }
+}
+
 }  // namespace
 
 int SdlBackend::run(CubeApp& app) {
     const SdlSession session;
-    SdlWindowSet windows;
+    std::unique_ptr<SdlPresenter> presenter = makePresenter();
 
     // No cubed on the SDL dev path, so seed params from the local schema.toml
     // (SchemaParseError on a malformed file propagates as a setup error).
     seedFromSchemaFile(*app.frontendInternal().paramStore());
 
-    try {
-        app.onStart();
-    } catch (...) {
-        throw;  // setup-phase: propagate
-    }
+    app.onStart();
 
-    std::vector<std::uint16_t> strip(kStripPixels);
     bool running = true;
     int exit_code = 0;
     SDL_GameController* pad = nullptr;
@@ -178,6 +120,7 @@ int SdlBackend::run(CubeApp& app) {
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev) != 0) {
+            presenter->onEvent(ev);
             switch (ev.type) {
             case SDL_QUIT:
                 running = false;
@@ -227,13 +170,12 @@ int SdlBackend::run(CubeApp& app) {
         }
 
         if (running) {
-            const std::array<Screen, 6> snapshot = {
-                app.screen(ScreenNumber::left),  app.screen(ScreenNumber::front),
-                app.screen(ScreenNumber::right), app.screen(ScreenNumber::back),
+            const std::array<Screen, 6> faces = {
+                app.screen(ScreenNumber::front), app.screen(ScreenNumber::right),
+                app.screen(ScreenNumber::back),  app.screen(ScreenNumber::left),
                 app.screen(ScreenNumber::top),   app.screen(ScreenNumber::bottom),
             };
-            packStripRGB565(snapshot, strip);
-            windows.present(strip);
+            presenter->present(faces);
         }
 
         const int fps = app.getFps();

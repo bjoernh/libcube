@@ -17,6 +17,10 @@ set(LIBCUBE_TEST_SOURCES
     unit/InputState_test.cpp
     unit/AudioAnalysis_test.cpp
     unit/ImuMath_test.cpp
+    unit/CubeCamera_test.cpp
+    unit/SdlMode_test.cpp
+    unit/CubeGeometry_test.cpp
+    unit/LedGrid_test.cpp
     unit/SchemaLoader_test.cpp
     integration/SdlParams_test.cpp
 )

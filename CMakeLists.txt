@@ -50,6 +50,8 @@ endif()
 # ── Library ──────────────────────────────────────────────────────────────────
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+# Legacy fixed-function OpenGL drives the SDL cube simulator (no GL loader).
+find_package(OpenGL REQUIRED)
 
 add_library(cube SHARED
     src/Version.cpp
@@ -70,11 +72,21 @@ add_library(cube SHARED
     src/frontend/Frontend.cpp
     src/frontend/Pack.cpp
     src/backend/SdlBackend.cpp
+    src/backend/StripPresenter.cpp
+    src/backend/CubeSimPresenter.cpp
+    src/backend/cube_sim/CubeCamera.cpp
+    src/backend/cube_sim/SdlMode.cpp
+    src/backend/cube_sim/CubeGeometry.cpp
+    src/backend/cube_sim/LedGrid.cpp
     src/control/Codec.cpp
     src/schema/SchemaLoader.cpp
 )
 target_include_directories(cube PRIVATE src)
-target_link_libraries(cube PRIVATE PkgConfig::SDL2 cube_third_party)
+target_link_libraries(cube PRIVATE PkgConfig::SDL2 OpenGL::GL cube_third_party)
+# macOS ships a deprecated legacy-GL API; silence it so it doesn't trip -Werror.
+if(APPLE)
+    target_compile_definitions(cube PRIVATE GL_SILENCE_DEPRECATION)
+endif()
 
 # Sources required by the remote backend — compile on all Unix platforms
 # (macOS for dev, Linux for production).
