@@ -1,3 +1,18 @@
+libcube (2.0.2) unstable; urgency=medium
+
+  * Fix controller connection ("0-player" bug): LocalBackend ignored
+    input.device_state events, leaving Joystick::isConnected() stuck false
+    on hardware; games gating on it (Snake, Breakout3D, PortalCube) ran
+    all-AI even with a pad attached. Add EvInputDeviceState message,
+    handle it in LocalBackend::setConnected(), and treat a device-bearing
+    input.snapshot as connected on focus-gain.
+  * Add cube::GameStartMenu: replaces the stub cube::players::selectMenu
+    (which always returned min) with a real per-frame loop()-mode helper.
+    Games configure minPlayers/maxPlayers/aiAvailable, tick until the user
+    confirms, then read playerCount()/aiFill()/cancelled().
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 02 Jun 2026 17:00:24 +0200
+
 libcube (2.0.1) unstable; urgency=medium
 
   * Fix panel face packing order for cube 2.0 hardware: horizontal panels

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(libcube
-    VERSION 2.0.1
+    VERSION 2.0.2
     DESCRIPTION "Cube 2.0 application library"
     LANGUAGES CXX
 )
@@ -109,7 +109,7 @@ add_library(cube::cube ALIAS cube)
 
 set_target_properties(cube PROPERTIES
     SOVERSION 2
-    VERSION   2.0.1
+    VERSION   2.0.2
     POSITION_INDEPENDENT_CODE ON
 )
 

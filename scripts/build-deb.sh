@@ -50,12 +50,12 @@ if [[ "${DEPLOY}" == 1 && "${TAG}" != arm64 ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="libcube-deb-builder:latest"
+IMAGE="cube-build:latest"
 OUT="${REPO_ROOT}/dist/${TAG}"
 mkdir -p "${OUT}"
 
 echo "==> Building toolchain image (native host)"
-docker build -t "${IMAGE}" "${REPO_ROOT}/docker"
+docker build -t "${IMAGE}" "${REPO_ROOT}/../docker"
 
 # Ensure persistent ccache directory exists on the host
 mkdir -p "${REPO_ROOT}/.ccache"
@@ -78,20 +78,10 @@ docker run --rm \
             --exclude=.ccache/ \
             /src/ /build/libcube/
 
-        # Install the pre-requisite packages first based on target architecture
-        apt-get update
         if [[ "'"${TAG}"'" == "arm64" ]]; then
-            apt-get install -y --no-install-recommends \
-                libsdl2-dev:arm64 \
-                libsystemd-dev:arm64 \
-                libgtest-dev:arm64
             cd /build/libcube
             DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -aarm64 -b -us -uc
         else
-            apt-get install -y --no-install-recommends \
-                libsdl2-dev \
-                libsystemd-dev \
-                libgtest-dev
             cd /build/libcube
             DEB_BUILD_OPTIONS="parallel=$(nproc)" dpkg-buildpackage -b -us -uc
         fi
