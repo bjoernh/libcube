@@ -52,6 +52,7 @@ struct EvInputEvent {
     std::string kind;  // "key" / "abs" / evdev EV_* string
     std::string code;  // "BTN_A" / "ABS_X"
     std::int32_t value{0};
+    std::uint8_t player{0};  // player slot (additive; defaults to 0 when absent)
 };
 struct EvInputSnapshot {
     std::uint64_t input_seq{0};

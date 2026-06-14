@@ -17,15 +17,19 @@ constexpr float kAxisMaxThreshold = 0.99F;
 // These read the process-global InputState rather than `this`, but they are
 // part of the public instance API and cannot be static.
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
-bool Joystick::isConnected() const noexcept { return detail::globalInput().connected(); }
-bool Joystick::isHeld(Btn b) const noexcept { return detail::globalInput().held(b); }
-bool Joystick::justPressed(Btn b) const noexcept { return detail::globalInput().justPressed(b); }
-bool Joystick::justReleased(Btn b) const noexcept { return detail::globalInput().justReleased(b); }
+bool Joystick::isConnected() const noexcept { return detail::globalInput(player_).connected(); }
+bool Joystick::isHeld(Btn b) const noexcept { return detail::globalInput(player_).held(b); }
+bool Joystick::justPressed(Btn b) const noexcept {
+    return detail::globalInput(player_).justPressed(b);
+}
+bool Joystick::justReleased(Btn b) const noexcept {
+    return detail::globalInput(player_).justReleased(b);
+}
 float Joystick::axis(Axis a, float deadZone) const noexcept {
-    return detail::globalInput().axis(a, deadZone);
+    return detail::globalInput(player_).axis(a, deadZone);
 }
 bool Joystick::axisAtMax(Axis a) const noexcept {
-    return std::fabs(detail::globalInput().axis(a, 0.0F)) >= kAxisMaxThreshold;
+    return std::fabs(detail::globalInput(player_).axis(a, 0.0F)) >= kAxisMaxThreshold;
 }
 // NOLINTEND(readability-convert-member-functions-to-static)
 

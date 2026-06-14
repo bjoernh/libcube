@@ -173,6 +173,19 @@ TEST(Codec, decodeInputEvent) {
     EXPECT_EQ(i.value, 1);
 }
 
+TEST(Codec, decodeInputEventCarriesPlayer) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"input.event","input_seq":7,"type":"btn","code":"btn_a","value":1,"player":1})");
+    const auto& i = std::get<cube::detail::EvInputEvent>(ev);
+    EXPECT_EQ(static_cast<int>(i.player), 1);
+    EXPECT_EQ(i.code, "btn_a");
+
+    // Legacy events omit `player`; the additive field defaults to player 0.
+    const auto legacy = decodeEventOrFail(
+        R"({"event":"input.event","input_seq":8,"type":"btn","code":"btn_a","value":1})");
+    EXPECT_EQ(static_cast<int>(std::get<cube::detail::EvInputEvent>(legacy).player), 0);
+}
+
 TEST(Codec, decodeInputSnapshot) {
     const auto ev = decodeEventOrFail(
         R"({"event":"input.snapshot","input_seq":5,"device":"pad",

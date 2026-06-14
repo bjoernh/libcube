@@ -35,41 +35,19 @@ struct Shared {
     BufferPool* pool = nullptr;
 };
 
-/// Best-effort normaliser for raw evdev abs values. cubed forwards raw values
-/// without per-axis ranges, so we assume the common signed-16 stick range; the
-/// D-pad arrives as a hat and is exact. Analog triggers over LocalBackend are
-/// therefore approximate (no Wave D app relies on them).
+/// Scale for axis values. The upstream gamepad profile (cube-input) now reads
+/// each device's EVIOCGABS range and rescales every axis to signed full-scale
+/// before it reaches us, so a fixed divisor is correct here; hat→D-pad folding
+/// likewise happens in the profile, not in this backend.
 constexpr float kAbsNorm = 32767.0F;
 
-/// Route one cubed input code ("btn_a", "abs_x", "abs_hat0x", …) into the
-/// global InputState. Unmapped codes (mouse buttons, system keys) are ignored.
-void applyInputCode(std::string_view code, std::int32_t value) {
-    InputState& in = globalInput();
-    if (code == "abs_hat0x") {
-        in.feedHatX(value);
-    } else if (code == "abs_hat0y") {
-        in.feedHatY(value);
-    } else if (code == "abs_x") {
-        float val = 0.0F;
-        if (value >= 0 && value <= 255) {
-            val = static_cast<float>(value - 127) / 127.0F;
-        } else {
-            val = static_cast<float>(value) / kAbsNorm;
-        }
-        in.feedAxis(Axis::LeftX, val);
-        in.feedButton(Btn::DPadLeft, val < -0.5F);
-        in.feedButton(Btn::DPadRight, val > 0.5F);
-    } else if (code == "abs_y") {
-        float val = 0.0F;
-        if (value >= 0 && value <= 255) {
-            val = static_cast<float>(value - 127) / 127.0F;
-        } else {
-            val = static_cast<float>(value) / kAbsNorm;
-        }
-        in.feedAxis(Axis::LeftY, val);
-        in.feedButton(Btn::DPadUp, val < -0.5F);
-        in.feedButton(Btn::DPadDown, val > 0.5F);
-    } else if (const auto btn = btnFromWireName(code)) {
+/// Route one cubed input code ("btn_a", "abs_x", …) into the given player's
+/// InputState. Buttons and axes are applied verbatim — per-model normalization
+/// and hat→D-pad folding happen upstream in the profile. Unmapped codes (mouse
+/// buttons, system keys, …) are ignored.
+void applyInputCode(std::string_view code, std::int32_t value, unsigned player = 0) {
+    InputState& in = globalInput(player);
+    if (const auto btn = btnFromWireName(code)) {
         in.feedButton(*btn, value != 0);
     } else if (const auto axis = axisFromWireName(code)) {
         in.feedAxis(*axis, static_cast<float>(value) / kAbsNorm);
@@ -108,7 +86,7 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
         } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
             store.setMany(psc->values);
         } else if (const auto* ie = std::get_if<EvInputEvent>(&ev)) {
-            applyInputCode(ie->code, ie->value);
+            applyInputCode(ie->code, ie->value, ie->player);
         } else if (const auto* is = std::get_if<EvInputSnapshot>(&ev)) {
             // cubed emits a snapshot on focus gain and on (re)connect; a named
             // device means a controller is present, so treat it as connected.

@@ -83,7 +83,8 @@ using nlohmann::json;
                             .t_us = j.contains("t_us") ? j.at("t_us").get<std::int64_t>() : 0,
                             .kind = str("type"),
                             .code = str("code"),
-                            .value = i32("value")};
+                            .value = i32("value"),
+                            .player = static_cast<std::uint8_t>(u32("player"))};
     }
     if (name == "input.snapshot") {
         EvInputSnapshot ev{.input_seq = u64("input_seq"), .device = str("device"), .keys = {},
