@@ -143,6 +143,14 @@ TEST(InputMap, buttonNamesMatchCubed) {
     EXPECT_EQ(cube::detail::btnFromWireName("btn_tr2"), Btn::TriggerRight);
     EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbl"), Btn::StickLeft);
     EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbr"), Btn::StickRight);
+    // The D-pad arrives as the canonical buttons up/down/left/right (cubed folds
+    // the device's hat/stick axis upstream) — plus the btn_dpad_* aliases.
+    EXPECT_EQ(cube::detail::btnFromWireName("up"), Btn::DPadUp);
+    EXPECT_EQ(cube::detail::btnFromWireName("down"), Btn::DPadDown);
+    EXPECT_EQ(cube::detail::btnFromWireName("left"), Btn::DPadLeft);
+    EXPECT_EQ(cube::detail::btnFromWireName("right"), Btn::DPadRight);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_dpad_up"), Btn::DPadUp);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_dpad_down"), Btn::DPadDown);
     EXPECT_FALSE(cube::detail::btnFromWireName("btn_left").has_value());  // mouse
     EXPECT_FALSE(cube::detail::btnFromWireName("nonsense").has_value());
 }

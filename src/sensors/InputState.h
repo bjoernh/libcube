@@ -15,13 +15,17 @@ inline constexpr std::size_t kBtnCount = 17;   // Btn::A .. Btn::Guide
 inline constexpr std::size_t kAxisCount = 6;   // Axis::LeftX .. Axis::TriggerRightAnalog
 
 // ── cubed wire-code → enum mapping ──────────────────────────────────────────
-// cubed emits *lowercased* evdev names ("btn_a", "abs_x", "abs_hat0x"), per
-// cube/crates/cube-input/src/names.rs. The D-pad arrives as a hat axis
-// (abs_hat0x / abs_hat0y), not as buttons, so it is handled separately.
+// cubed emits the canonical gamepad vocabulary from its tier-1 profile layer
+// (cube/crates/cube-input/src/canonical.rs): face/shoulder/etc. buttons as
+// "btn_*", analog axes as "abs_*", and the D-pad as the canonical *buttons*
+// "up"/"down"/"left"/"right" (the profile folds a hat or stick axis into them
+// upstream — a raw abs_hat0x/y no longer reaches apps). feedHat* remains for the
+// in-process SDL backend, which still sees a real hat.
 
-/// Maps a cubed button wire name ("btn_a", "btn_tl", "btn_mode", …) to a Btn.
-/// btn_mode maps to Btn::Guide (the centre/Home button). Returns nullopt for
-/// names libcube does not model (mouse buttons, …).
+/// Maps a cubed button wire name ("btn_a", "btn_tl", "btn_mode", "down", …) to a
+/// Btn. btn_mode maps to Btn::Guide; "up"/"down"/"left"/"right" (and the
+/// btn_dpad_* aliases) map to the D-pad. Returns nullopt for names libcube does
+/// not model (mouse buttons, …).
 [[nodiscard]] std::optional<Btn> btnFromWireName(std::string_view name) noexcept;
 
 /// Maps a cubed analog-axis wire name ("abs_x", "abs_rx", …) to an Axis. Hat

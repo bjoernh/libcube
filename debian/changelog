@@ -1,3 +1,22 @@
+libcube (2.1.1) unstable; urgency=medium
+
+  * input: decode the canonical D-pad buttons. cubed's tier-1 profile folds a
+    pad's hat/stick into the canonical buttons "up"/"down"/"left"/"right" (no
+    raw abs_hat0x/y reaches apps anymore), but btnFromWireName only knew
+    btn_a..btn_mode and silently dropped the D-pad — so D-pad navigation was
+    dead in every libcube app (e.g. the launcher). Map up/down/left/right (and
+    the btn_dpad_* aliases) to Btn::DPad*. ABI-compatible (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 15 Jun 2026 11:55:00 +0200
+
+libcube (2.1.0) unstable; urgency=medium
+
+  * Minor version bump for the coordinated LED Cube 2.0 release
+    (gamepad-mapping: canonical buttons, device profiles, multiplayer,
+    tier-2 bindings + admin/companion surface).
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 15 Jun 2026 09:11:35 +0200
+
 libcube (2.0.2) unstable; urgency=medium
 
   * Fix controller connection ("0-player" bug): LocalBackend ignored

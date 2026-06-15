@@ -15,9 +15,12 @@ namespace {
 }  // namespace
 
 std::optional<Btn> btnFromWireName(std::string_view name) noexcept {
-    // 8BitDo SN30 Pro / standard Linux gamepad evdev layout (lowercased by
-    // cube-input). D-pad arrives as a hat axis, not buttons — see feedHat*.
-    static constexpr std::array<std::pair<std::string_view, Btn>, 13> kTable{{
+    // Canonical gamepad vocabulary emitted by cubed's tier-1 profile layer
+    // (cube/crates/cube-input/src/canonical.rs). The D-pad is folded upstream
+    // (from a hat or stick axis, per the device profile) and arrives here as the
+    // canonical *buttons* "up"/"down"/"left"/"right" — NOT as a raw hat axis.
+    // The "btn_dpad_*" spellings are accepted as aliases (cube-input from_wire).
+    static constexpr std::array<std::pair<std::string_view, Btn>, 21> kTable{{
         {"btn_a", Btn::A},
         {"btn_b", Btn::B},
         {"btn_x", Btn::X},
@@ -31,6 +34,14 @@ std::optional<Btn> btnFromWireName(std::string_view name) noexcept {
         {"btn_start", Btn::Start},
         {"btn_select", Btn::Select},
         {"btn_mode", Btn::Guide},
+        {"up", Btn::DPadUp},
+        {"down", Btn::DPadDown},
+        {"left", Btn::DPadLeft},
+        {"right", Btn::DPadRight},
+        {"btn_dpad_up", Btn::DPadUp},
+        {"btn_dpad_down", Btn::DPadDown},
+        {"btn_dpad_left", Btn::DPadLeft},
+        {"btn_dpad_right", Btn::DPadRight},
     }};
     for (const auto& [wire, btn] : kTable) {
         if (name == wire) {
