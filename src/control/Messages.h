@@ -59,16 +59,36 @@ struct EvInputSnapshot {
     std::string device;
     std::map<std::string, std::int32_t> keys;
     std::map<std::string, std::int32_t> abs;
+    std::uint8_t player{0};  // player slot whose state this is (additive; defaults to 0)
 };
 struct EvInputDropped {
     std::uint64_t since_seq{0};
+    std::uint8_t player{0};  // player slot whose stream dropped (additive; defaults to 0)
 };
 /// Controller connect/disconnect notification (SYS §5.7.1). `connected:false`
 /// on physical removal; `connected:true` on (re)connect, followed by an
-/// `input.snapshot` of the current button/axis state.
+/// `input.snapshot` of the current button/axis state. Legacy single-controller
+/// path only (slot 0); the multiplayer pump emits `input.player_connected`
+/// instead — see EvInputPlayerConnected.
 struct EvInputDeviceState {
     std::string device;
     bool connected{false};
+};
+/// A pad was assigned to player `player` (cube-gamepad "Wire-format changes").
+/// `name` is the controller's human-readable name; `vid_pid` is its
+/// lower-case "vvvv:pppp" identity (empty when the pad reports none). The
+/// multiplayer input pump emits this — NOT `input.device_state` — so it is the
+/// event that marks a player slot connected on the cube. Without handling it,
+/// every Joystick::isConnected() is stuck false and games that gate on it run
+/// all-AI even with pads attached.
+struct EvInputPlayerConnected {
+    std::uint8_t player{0};
+    std::string name;
+    std::string vid_pid;
+};
+/// A pad left player `player` (cube-gamepad "Wire-format changes").
+struct EvInputPlayerDisconnected {
+    std::uint8_t player{0};
 };
 struct EvPowerState {
     std::string state;  // "active" / "blanked"
@@ -90,7 +110,8 @@ struct EvUnknown {
 using WireEvent =
     std::variant<EvPresentDisplayed, EvBufferRelease, EvParamChanged, EvParamsChanged,
                  EvInputEvent, EvInputSnapshot, EvInputDropped, EvInputDeviceState,
-                 EvPowerState, EvAppStopped, EvFrameStreamBound, EvUnknown>;
+                 EvInputPlayerConnected, EvInputPlayerDisconnected, EvPowerState, EvAppStopped,
+                 EvFrameStreamBound, EvUnknown>;
 
 /// A decoded inbound message is either a response or an event.
 using Inbound = std::variant<WireResponse, WireEvent>;

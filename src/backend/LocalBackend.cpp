@@ -88,30 +88,37 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
         } else if (const auto* ie = std::get_if<EvInputEvent>(&ev)) {
             applyInputCode(ie->code, ie->value, ie->player);
         } else if (const auto* is = std::get_if<EvInputSnapshot>(&ev)) {
-            // cubed emits a snapshot on focus gain and on (re)connect; a named
-            // device means a controller is present, so treat it as connected.
-            // This is the focus-gain path, where no fresh device_state precedes
-            // the snapshot.
+            // cubed emits a snapshot on focus gain and on (re)connect, tagged
+            // with the player slot it describes; a named device means that slot
+            // has a controller, so treat it as connected. This is the focus-gain
+            // path, where no fresh player_connected precedes the snapshot.
             if (!is->device.empty()) {
-                globalInput().setConnected(true);
+                globalInput(is->player).setConnected(true);
             }
             for (const auto& [code, val] : is->keys) {
-                applyInputCode(code, val);
+                applyInputCode(code, val, is->player);
             }
             for (const auto& [code, val] : is->abs) {
-                applyInputCode(code, val);
+                applyInputCode(code, val, is->player);
             }
+        } else if (const auto* conn = std::get_if<EvInputPlayerConnected>(&ev)) {
+            // Authoritative per-player connect (cube-gamepad "Wire-format
+            // changes"). The multiplayer pump emits THIS — not device_state — so
+            // without handling it every Joystick(slot).isConnected() is stuck
+            // false on the cube and games gating input on it run all-AI.
+            globalInput(conn->player).setConnected(true);
+        } else if (const auto* disc = std::get_if<EvInputPlayerDisconnected>(&ev)) {
+            globalInput(disc->player).setConnected(false);
+            globalInput(disc->player).clearEdges();
         } else if (const auto* ds = std::get_if<EvInputDeviceState>(&ev)) {
-            // Authoritative controller connect/disconnect (SYS §5.7.1). Without
-            // this, connected_ is stuck at its disconnected default under cubed
-            // and every Joystick::isConnected() returns false on the cube even
-            // with a pad attached.
+            // Legacy single-controller connect/disconnect (SYS §5.7.1): the
+            // pre-multiplayer / --input-device path that targets slot 0 only.
             globalInput().setConnected(ds->connected);
             if (!ds->connected) {
                 globalInput().clearEdges();
             }
-        } else if (std::holds_alternative<EvInputDropped>(ev)) {
-            globalInput().clearEdges();
+        } else if (const auto* dr = std::get_if<EvInputDropped>(&ev)) {
+            globalInput(dr->player).clearEdges();
         } else if (const auto* stopped = std::get_if<EvAppStopped>(&ev)) {
             // Only a stop targeting *this* app means "tear down". Broadcasts
             // about other apps stopping are informational and must be ignored

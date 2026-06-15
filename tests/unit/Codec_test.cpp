@@ -207,6 +207,38 @@ TEST(Codec, decodeInputDeviceState) {
     EXPECT_FALSE(std::get<cube::detail::EvInputDeviceState>(off).connected);
 }
 
+TEST(Codec, decodeInputSnapshotCarriesPlayer) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"input.snapshot","input_seq":5,"device":"pad","player":2,
+            "keys":{"btn_a":1},"abs":{}})");
+    const auto& s = std::get<cube::detail::EvInputSnapshot>(ev);
+    EXPECT_EQ(static_cast<int>(s.player), 2);
+    // Legacy snapshots omit `player`; the additive field defaults to player 0.
+    const auto legacy = decodeEventOrFail(
+        R"({"event":"input.snapshot","input_seq":6,"device":"pad","keys":{},"abs":{}})");
+    EXPECT_EQ(static_cast<int>(std::get<cube::detail::EvInputSnapshot>(legacy).player), 0);
+}
+
+TEST(Codec, decodeInputPlayerConnected) {
+    const auto ev = decodeEventOrFail(
+        R"({"event":"input.player_connected","player":1,"name":"8BitDo SN30 Pro",
+            "vid_pid":"2dc8:6101"})");
+    const auto& c = std::get<cube::detail::EvInputPlayerConnected>(ev);
+    EXPECT_EQ(static_cast<int>(c.player), 1);
+    EXPECT_EQ(c.name, "8BitDo SN30 Pro");
+    EXPECT_EQ(c.vid_pid, "2dc8:6101");
+
+    // vid_pid is omitted for pads with no USB identity (some BT pads).
+    const auto noVid = decodeEventOrFail(
+        R"({"event":"input.player_connected","player":0,"name":"Wireless Pad"})");
+    EXPECT_TRUE(std::get<cube::detail::EvInputPlayerConnected>(noVid).vid_pid.empty());
+}
+
+TEST(Codec, decodeInputPlayerDisconnected) {
+    const auto ev = decodeEventOrFail(R"({"event":"input.player_disconnected","player":3})");
+    EXPECT_EQ(static_cast<int>(std::get<cube::detail::EvInputPlayerDisconnected>(ev).player), 3);
+}
+
 TEST(Codec, decodePowerStateAndAppStopped) {
     const auto p = decodeEventOrFail(R"({"event":"power.state","state":"blanked"})");
     EXPECT_EQ(std::get<cube::detail::EvPowerState>(p).state, "blanked");
