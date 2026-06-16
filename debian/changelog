@@ -1,3 +1,37 @@
+libcube (2.2.1) unstable; urgency=medium
+
+  * input: fix the coldplug gamepad gap on the consumer side (LEDCube/cube#9).
+    A supervised-launched app focuses *before* it connects, so cubed re-delivers
+    the focus-gain payload (focus.gained + input.snapshot + input.player_connected)
+    the instant the app's name binds — which lands while LocalBackend is still
+    in its synchronous setup phase (buffer.register / get-all), before the I/O
+    thread starts. ControlPlaneClient::request() used to silently DROP every
+    event read during setup, so those one-shot connect signals were lost: every
+    Joystick(slot).isConnected() stayed false and multiplayer games ran all-AI
+    even with pads seated before launch. Now request() parks non-param setup
+    events (param events stay dropped — the get-all is their authority) and the
+    I/O thread replays them via takePendingEvents() before reading the socket.
+    The event-dispatch switch is extracted into handleEvent() so the replayed
+    and live paths are identical. ABI-compatible (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 16 Jun 2026 10:02:49 +0200
+
+libcube (2.2.0) unstable; urgency=medium
+
+  * observability: add CUBE_INPUT_DEBUG, an opt-in trace of the input path in
+    the on-cube backend (LocalBackend) — the consumer-side mirror of cubed's
+    CUBED_INPUT_DEBUG. When set, libcube logs each inbound connectivity event
+    (input.player_connected/_disconnected, input.snapshot, input.device_state,
+    input.dropped) and every decoded code with its outcome ("abs_x=255 -> axis
+    norm=0.0078", "right=1 -> btn down", "-> ignored (unmapped)"), at a new
+    LogLevel::debug via sd-journal (SYSLOG_IDENTIFIER=libcube). Silent and
+    behaviour-neutral when unset. Aids diagnosing the coldplug gamepad gap
+    (LEDCube/cube#9): shows whether a seated pad's connect signal reaches the
+    app and whether D-pad codes arrive folded or raw. ABI-compatible
+    (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 16 Jun 2026 08:11:26 +0200
+
 libcube (2.1.1) unstable; urgency=medium
 
   * input: decode the canonical D-pad buttons. cubed's tier-1 profile folds a

@@ -4,8 +4,10 @@
 
 namespace cube::detail {
 
-/// Severity for structured logging.
-enum class LogLevel { info, warning, error };
+/// Severity for structured logging. `debug` is for opt-in diagnostic tracing
+/// (e.g. the CUBE_INPUT_DEBUG input path) — silent unless the caller decides to
+/// emit it; on Linux it lands at LOG_DEBUG, which journalctl shows by default.
+enum class LogLevel { debug, info, warning, error };
 
 /// Log a transport-level message. On Linux this goes to sd-journal with a
 /// `CUBE_*` structured field; if libsystemd is unavailable at build time it
