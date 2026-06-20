@@ -1,4 +1,4 @@
-# libcube CI — build + test on every PR (and on pushes to main).
+# libcube CI — build + test on every PR (and on manual dispatch).
 #
 # libcube is the C++20 application framework (CMake + Ninja). The build needs
 # the same -dev packages listed in debian/control Build-Depends plus an OpenGL
@@ -6,13 +6,18 @@
 # tests are GoogleTest and run via ctest. Warnings are errors in the project's
 # CMake config, so this is a real compile gate.
 #
+# CACHING (shared across LEDCube repos): the self-hosted runner persists a
+# cache tree under $HOME/.cache/ledcube-ci, bind-mounted into the build
+# container. The CMake/Ninja build directory is kept per-repo so unchanged
+# translation units are not recompiled run-to-run, and apt's package archive
+# is cached per base image so the -dev packages are downloaded once.
+#
 # RUNNER: the self-hosted `agent-docker-runner` (host execution + Docker).
 name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -29,16 +34,29 @@ jobs:
 
       - name: Build & test (cmake + ctest)
         run: |
+          set -eu
+          # Persistent caches on the self-hosted runner. The CMake build dir is
+          # per-repo; the apt archive is shared across trixie-based LEDCube repos.
+          CACHE="$HOME/.cache/ledcube-ci"
+          REPO="$(basename "$GITHUB_REPOSITORY")"
+          mkdir -p "$CACHE/cmake/$REPO" "$CACHE/apt/trixie/lists" \
+                   "$CACHE/apt/trixie/archives/partial"
           docker run --rm \
             -e DEBIAN_FRONTEND=noninteractive \
+            -v "$CACHE/cmake/$REPO:/build" \
+            -v "$CACHE/apt/trixie/archives:/var/cache/apt/archives" \
+            -v "$CACHE/apt/trixie/lists:/var/lib/apt/lists" \
             -v "$PWD:/w:ro" -w /w \
             debian:trixie \
             bash -ceu '
+              # keep downloaded .debs so the archive cache survives the install
+              printf "%s\n" "APT::Keep-Downloaded-Packages \"true\";" \
+                > /etc/apt/apt.conf.d/99keep-cache
               apt-get update -qq
               apt-get install -y -qq \
                 cmake ninja-build pkg-config g++ \
                 libsdl2-dev libsystemd-dev libgtest-dev libgl1-mesa-dev >/dev/null
-              cmake -S /w -B /tmp/build -G Ninja
-              cmake --build /tmp/build
-              ctest --test-dir /tmp/build --output-on-failure
+              cmake -S /w -B /build -G Ninja
+              cmake --build /build
+              ctest --test-dir /build --output-on-failure
             '
