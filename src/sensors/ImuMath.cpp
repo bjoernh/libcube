@@ -14,10 +14,16 @@ Vec3f orientAccel(Vec3f raw, double xzDegrees) noexcept {
     const double r = xzDegrees * std::numbers::pi / 180.0;
     const double c = std::cos(r);
     const double s = std::sin(r);
+    // Rotate the sensor (x, z) pair by `xzDegrees`, route the sensor's y axis onto
+    // the cube's vertical, then negate. The accelerometer at rest reports specific
+    // force (≈ +1 g pointing *up*, away from the desk), but apps expect the gravity
+    // direction (down). Negating the routed reading yields a cube-frame vector that
+    // points the way gravity pulls, so with the cube lying flat on a desk — the
+    // reference orientation — voxel sand/water fall *toward the desk*.
     return Vec3f{
-        static_cast<float>(static_cast<double>(raw.x) * c - static_cast<double>(raw.z) * s),
-        static_cast<float>(static_cast<double>(raw.x) * s + static_cast<double>(raw.z) * c),
-        raw.y,
+        static_cast<float>(-(static_cast<double>(raw.x) * c - static_cast<double>(raw.z) * s)),
+        static_cast<float>(-(static_cast<double>(raw.x) * s + static_cast<double>(raw.z) * c)),
+        -raw.y,
     };
 }
 
