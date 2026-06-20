@@ -116,7 +116,12 @@ public:
         dir_ = d;
         path_ = (fs::path{dir_} / "admin").string();
 
-        fd_ = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        // RemoteBackend connects with StreamConn (AF_UNIX SOCK_STREAM) — the
+        // admin channel is an SSH-tunnellable byte stream, not a SEQPACKET
+        // socket. The listener must use the same type: on Linux a STREAM
+        // connect() to a SEQPACKET listener fails with EPROTOTYPE (macOS is
+        // lenient, which is why this only surfaced under CI).
+        fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         EXPECT_GE(fd_, 0);
         sockaddr_un addr{};
         addr.sun_family = AF_UNIX;
@@ -182,18 +187,49 @@ private:
     std::uint16_t port_{0};
 };
 
-// Read one SEQPACKET message as a string. Returns empty on EOF/error.
+// Read one newline-framed admin message (JSON Line) as a string, without the
+// trailing '\n'. Returns empty on EOF/error.
+//
+// StreamConn frames messages as `<json>\n` and may emit the payload and the
+// newline in separate send() calls — AF_UNIX SOCK_STREAM does not honour the
+// MSG_MORE corking the client requests, so the two halves can arrive in
+// separate recv()s. A naive single-recv reader therefore races: it may return a
+// payload without its newline, or read a lone trailing '\n' as a spurious
+// "message". Buffering until a complete line is available mirrors the client's
+// own line reader and makes the fake server stream-correct. The connection is
+// served by one thread at a time, so a function-local buffer (reset when the fd
+// changes) is sufficient.
 [[nodiscard]] std::string recvMsg(int fd) {
-    std::array<char, 65536> buf{};
-    const ssize_t n = ::recv(fd, buf.data(), buf.size(), 0);
-    if (n <= 0) {
-        return {};
+    static int bufferedFd = -1;
+    static std::string lineBuf;
+    if (fd != bufferedFd) {
+        bufferedFd = fd;
+        lineBuf.clear();
     }
-    return std::string{buf.data(), static_cast<std::size_t>(n)};
+    for (;;) {
+        const auto nl = lineBuf.find('\n');
+        if (nl != std::string::npos) {
+            std::string line = lineBuf.substr(0, nl);
+            lineBuf.erase(0, nl + 1);
+            return line;
+        }
+        std::array<char, 65536> buf{};
+        const ssize_t n = ::recv(fd, buf.data(), buf.size(), 0);
+        if (n <= 0) {
+            return {};  // EOF or error
+        }
+        lineBuf.append(buf.data(), static_cast<std::size_t>(n));
+    }
 }
 
 bool sendMsg(int fd, const std::string& s) {
-    return ::send(fd, s.data(), s.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(s.size());
+    // StreamConn frames admin messages as JSON Lines: the client's line-reader
+    // blocks until it sees a '\n', so every fake-cubed reply must terminate with
+    // one. (Over the old SEQPACKET socket each send was a discrete datagram, so
+    // the newline was implicit; on a byte stream it is mandatory.)
+    const std::string framed = s + '\n';
+    return ::send(fd, framed.data(), framed.size(), MSG_NOSIGNAL) ==
+           static_cast<ssize_t>(framed.size());
 }
 
 // Perform the fake-cubed admin handshake on `conn`: hello→ok, register→ok,
