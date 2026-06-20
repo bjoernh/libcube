@@ -1,0 +1,44 @@
+# libcube CI — build + test on every PR (and on pushes to main).
+#
+# libcube is the C++20 application framework (CMake + Ninja). The build needs
+# the same -dev packages listed in debian/control Build-Depends plus an OpenGL
+# dev package (the SDL cube simulator links legacy fixed-function GL). Unit
+# tests are GoogleTest and run via ctest. Warnings are errors in the project's
+# CMake config, so this is a real compile gate.
+#
+# RUNNER: the self-hosted `agent-docker-runner` (host execution + Docker).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build & test (cmake + ctest)
+        run: |
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$PWD:/w:ro" -w /w \
+            debian:trixie \
+            bash -ceu '
+              apt-get update -qq
+              apt-get install -y -qq \
+                cmake ninja-build pkg-config g++ \
+                libsdl2-dev libsystemd-dev libgtest-dev libgl1-mesa-dev >/dev/null
+              cmake -S /w -B /tmp/build -G Ninja
+              cmake --build /tmp/build
+              ctest --test-dir /tmp/build --output-on-failure
+            '

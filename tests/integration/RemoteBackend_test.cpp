@@ -247,14 +247,19 @@ TEST(RemoteBackend, HandshakeCorrelatesTokenAndStreamsFrame) {
     std::atomic<bool> frameOk{false};
 
     std::thread server([&] {
+        // Note: ASSERT_* macros must not be used inside std::thread lambdas —
+        // they raise GTest exceptions that propagate out of the thread and call
+        // std::terminate().  Use EXPECT_* + explicit return guards instead.
         const int conn = admin.accept();
-        ASSERT_GE(conn, 0);
+        EXPECT_GE(conn, 0);
+        if (conn < 0) { return; }
         const std::string token = serveHandshake(conn);
 
         // ── CUBH on UDP: decode and correlate against the register token ─────
         std::array<std::byte, 128> hbuf{};
         const long hn = udp.recv(std::span<std::byte>{hbuf});
-        ASSERT_EQ(hn, static_cast<long>(kHandshakeBytes));
+        EXPECT_EQ(hn, static_cast<long>(kHandshakeBytes));
+        if (hn != static_cast<long>(kHandshakeBytes)) { ::close(conn); return; }
         const auto hd =
             std::bit_cast<HandshakeDatagram>(std::array<std::byte, kHandshakeBytes>{
                 *std::bit_cast<std::array<std::byte, kHandshakeBytes>*>(hbuf.data())});
@@ -265,8 +270,10 @@ TEST(RemoteBackend, HandshakeCorrelatesTokenAndStreamsFrame) {
         EXPECT_EQ(hd.expected_payload_bytes, 49152U);
 
         const auto decoded = base64UrlDecode(token);
-        ASSERT_TRUE(decoded.has_value());
-        ASSERT_EQ(decoded->size(), hd.session_token.size());
+        EXPECT_TRUE(decoded.has_value());
+        if (!decoded.has_value()) { ::close(conn); return; }
+        EXPECT_EQ(decoded->size(), hd.session_token.size());
+        if (decoded->size() != hd.session_token.size()) { ::close(conn); return; }
         bool match = true;
         for (std::size_t i = 0; i < hd.session_token.size(); ++i) {
             match = match && ((*decoded)[i] == hd.session_token[i]);
