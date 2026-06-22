@@ -1,3 +1,15 @@
+libcube (2.2.2) unstable; urgency=medium
+
+  * release: integrate the gamepad-mapping input work (per-player InputState,
+    Start/Select/Guide buttons, canonical D-pad decode, coldplug consumer fix,
+    CUBE_INPUT_DEBUG) onto main, alongside main's CI pipeline, IMU orientation
+    fix, and the finished RemoteBackend SOCK_STREAM tests.
+  * build: bump the CMake project/library VERSION (was stale at 2.0.2) to match
+    the Debian package version. SOVERSION stays 2 — ABI-compatible, libcube2.so
+    soname unchanged.
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 22 Jun 2026 19:18:27 +0200
+
 libcube (2.2.1) unstable; urgency=medium
 
   * input: fix the coldplug gamepad gap on the consumer side (LEDCube/cube#9).
