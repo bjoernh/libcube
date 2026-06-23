@@ -134,10 +134,18 @@ target_include_directories(cube
 target_link_libraries(cube PRIVATE cube_warnings)
 
 # ── pkg-config ───────────────────────────────────────────────────────────────
+# GNUInstallDirs must be included BEFORE configuring cube.pc: cube.pc.in
+# substitutes @CMAKE_INSTALL_INCLUDEDIR@ / @CMAKE_INSTALL_LIBDIR@, which are only
+# defined by GNUInstallDirs. Configuring first left them empty, so the generated
+# cube.pc carried `-I${prefix}` / `-L${prefix}` instead of `${prefix}/include` /
+# `${prefix}/lib`. That is harmless for a /usr (or /usr/local) install — those
+# are default search paths — but breaks consumers of a non-system prefix
+# (e.g. a from-source -DCMAKE_INSTALL_PREFIX=/opt/libcube fails with
+# `cube/cube.h: No such file or directory`).
+include(GNUInstallDirs)
 configure_file(cube.pc.in ${CMAKE_CURRENT_BINARY_DIR}/cube.pc @ONLY)
 
 # ── Install ──────────────────────────────────────────────────────────────────
-include(GNUInstallDirs)
 install(TARGETS cube
     LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR}
