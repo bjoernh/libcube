@@ -143,6 +143,14 @@ TEST(InputMap, buttonNamesMatchCubed) {
     EXPECT_EQ(cube::detail::btnFromWireName("btn_tr2"), Btn::TriggerRight);
     EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbl"), Btn::StickLeft);
     EXPECT_EQ(cube::detail::btnFromWireName("btn_thumbr"), Btn::StickRight);
+    // The D-pad arrives as the canonical buttons up/down/left/right (cubed folds
+    // the device's hat/stick axis upstream) — plus the btn_dpad_* aliases.
+    EXPECT_EQ(cube::detail::btnFromWireName("up"), Btn::DPadUp);
+    EXPECT_EQ(cube::detail::btnFromWireName("down"), Btn::DPadDown);
+    EXPECT_EQ(cube::detail::btnFromWireName("left"), Btn::DPadLeft);
+    EXPECT_EQ(cube::detail::btnFromWireName("right"), Btn::DPadRight);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_dpad_up"), Btn::DPadUp);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_dpad_down"), Btn::DPadDown);
     EXPECT_FALSE(cube::detail::btnFromWireName("btn_left").has_value());  // mouse
     EXPECT_FALSE(cube::detail::btnFromWireName("nonsense").has_value());
 }
@@ -154,6 +162,40 @@ TEST(InputMap, axisNamesMatchCubed) {
     EXPECT_EQ(cube::detail::axisFromWireName("abs_ry"), Axis::RightY);
     EXPECT_FALSE(cube::detail::axisFromWireName("abs_hat0x").has_value());  // dpad
     EXPECT_FALSE(cube::detail::axisFromWireName("abs_misc").has_value());
+}
+
+// ── cube-gamepad superset (§5.7.1): Start / Select / Guide ──────────────────
+// The canonical button set gained Start/Select/Guide; the wire-name table maps
+// btn_start/btn_select/btn_mode onto them (btn_mode = the centre/Guide button).
+TEST(InputState, feedsStartSelectGuide) {
+    InputState s;
+    s.feedButton(Btn::Start, true);
+    s.feedButton(Btn::Select, true);
+    s.feedButton(Btn::Guide, true);
+    s.latch();
+    EXPECT_TRUE(s.held(Btn::Start));
+    EXPECT_TRUE(s.held(Btn::Select));
+    EXPECT_TRUE(s.held(Btn::Guide));
+    EXPECT_TRUE(s.justPressed(Btn::Start));
+    EXPECT_TRUE(s.justPressed(Btn::Select));
+    EXPECT_TRUE(s.justPressed(Btn::Guide));
+}
+
+TEST(InputMap, wireBtnModeMapsToGuide) {
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_start"), Btn::Start);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_select"), Btn::Select);
+    EXPECT_EQ(cube::detail::btnFromWireName("btn_mode"), Btn::Guide);
+}
+
+// Per-player input state: a press on player 0 is invisible to player 1.
+TEST(InputState, perPlayerInputStateIsolated) {
+    cube::detail::globalInput(0).feedButton(Btn::Start, true);
+    cube::detail::globalInput(0).latch();
+    cube::detail::globalInput(1).latch();
+    EXPECT_TRUE(cube::detail::globalInput(0).held(Btn::Start));
+    EXPECT_TRUE(cube::detail::globalInput(0).justPressed(Btn::Start));
+    EXPECT_FALSE(cube::detail::globalInput(1).held(Btn::Start));
+    EXPECT_FALSE(cube::detail::globalInput(1).justPressed(Btn::Start));
 }
 
 }  // namespace

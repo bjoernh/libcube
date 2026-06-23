@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace cube::detail {
 
@@ -66,6 +67,17 @@ public:
     /// std::nullopt on EOF or transport error.
     [[nodiscard]] std::optional<Inbound> receive() noexcept;
 
+    /// Hand off the events that arrived during the synchronous setup phase
+    /// (between register and the I/O thread starting). The setup request loop
+    /// cannot dispatch events itself, so it parks the one-shot ones here for the
+    /// I/O thread to replay before it begins reading the socket — otherwise a
+    /// focus-gain payload re-delivered the instant the app's name binds (the
+    /// cube#9 cold-path) is lost. Single-reader: call once from the I/O thread
+    /// after setup completes; leaves the internal buffer empty.
+    [[nodiscard]] std::vector<WireEvent> takePendingEvents() noexcept {
+        return std::move(pendingEvents_);
+    }
+
     [[nodiscard]] int fd() const noexcept { return conn_ ? conn_->fd() : -1; }
 
     /// Half-close the socket so a blocked `receive()` on the I/O thread
@@ -81,6 +93,10 @@ private:
     std::unique_ptr<ConnIface> conn_;
     std::uint64_t nextId_{1};
     bool loggedDescribeFallback_{false};
+    /// One-shot events read by `request()` during setup, awaiting replay by the
+    /// I/O thread (see `takePendingEvents`). Param events are excluded — the
+    /// get-all in `fetchInitialParams` is their authority.
+    std::vector<WireEvent> pendingEvents_;
 };
 
 }  // namespace cube::detail

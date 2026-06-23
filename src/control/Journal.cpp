@@ -15,6 +15,8 @@ namespace {
 #if defined(LIBCUBE_HAVE_SYSTEMD)
 [[nodiscard]] int toPriority(LogLevel level) noexcept {
     switch (level) {
+    case LogLevel::debug:
+        return LOG_DEBUG;
     case LogLevel::info:
         return LOG_INFO;
     case LogLevel::warning:
@@ -27,6 +29,8 @@ namespace {
 #else
 [[nodiscard]] const char* levelName(LogLevel level) noexcept {
     switch (level) {
+    case LogLevel::debug:
+        return "DEBUG";
     case LogLevel::info:
         return "INFO";
     case LogLevel::warning:

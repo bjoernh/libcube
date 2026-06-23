@@ -49,7 +49,18 @@ WireResponse ControlPlaneClient::request(std::uint64_t id, std::string_view payl
             }
             continue;  // a response to some other id (shouldn't happen in setup)
         }
-        // An event arrived during setup; drop it — get-all is the authority.
+        // An event arrived during setup. Parameter events are superseded by the
+        // get-all in fetchInitialParams, so they stay dropped. Every other event
+        // is one-shot with no re-fetch — most importantly the focus-gain payload
+        // (focus.gained + input.snapshot + input.player_connected) that cubed
+        // re-delivers the instant a supervised-launched app's name binds
+        // (LEDCube/cube#9). Park it for the I/O thread to replay; dropping it
+        // here left Joystick::isConnected() stuck false and games ran all-AI.
+        if (auto* ev = std::get_if<WireEvent>(&*inbound);
+            ev != nullptr && !std::holds_alternative<EvParamChanged>(*ev) &&
+            !std::holds_alternative<EvParamsChanged>(*ev)) {
+            pendingEvents_.push_back(std::move(*ev));
+        }
     }
 }
 

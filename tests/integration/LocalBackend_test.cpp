@@ -112,6 +112,22 @@ public:
     // I/O thread marks the global InputState connected before later frames run.
     void enableDeviceStateInjection() { injectDeviceState_ = true; }
 
+    // Emit one input.player_connected {player:1} on the first present. This is
+    // what the multiplayer input pump sends (NOT device_state), so it must flip
+    // the player-1 slot's connection flag — the regression behind "all snakes
+    // AI" on the cube.
+    void enablePlayerConnectedInjection() { injectPlayerConnected_ = true; }
+
+    // Emit input.player_connected {player:1} DURING SETUP — the instant the
+    // register reply is sent, before the client has done its buffer.register /
+    // get-all round-trips or spawned its I/O thread. This is the cube#9
+    // cold-path: cubed re-delivers the focus-gain payload the moment an app's
+    // name binds (a supervised launch focuses the app *before* it connects), so
+    // the event lands while LocalBackend is still in its synchronous setup loop.
+    // That loop used to DROP every event, so Joystick(slot).isConnected() stayed
+    // false and multiplayer games ran all-AI even with a pad seated pre-launch.
+    void enablePlayerConnectedDuringSetup() { injectPlayerConnectedSetup_ = true; }
+
     // Emit one app.stopped naming a *different* app on the first present. A
     // persistent app (e.g. the launcher) must ignore this broadcast and keep
     // running — only a stop naming itself means "tear down".
@@ -146,6 +162,11 @@ public:
 
             if (cmd == "hello" || cmd == "register") {
                 replyOk(id);
+                if (cmd == "register" && injectPlayerConnectedSetup_) {
+                    // Land the focus-gain connect event in the setup window,
+                    // before the client reads its next response (buffer.register).
+                    sendPlayerConnected(1);
+                }
             } else if (cmd == "buffer.register") {
                 const std::uint32_t bid = j.at("buffer_id").get<std::uint32_t>();
                 if (fd >= 0) {
@@ -174,6 +195,9 @@ public:
                     }
                     if (injectDeviceState_) {
                         sendDeviceState(true);
+                    }
+                    if (injectPlayerConnected_) {
+                        sendPlayerConnected(1);
                     }
                     if (injectForeignStop_) {
                         sendForeignAppStopped();
@@ -244,6 +268,12 @@ private:
                       {"device", "8BitDo SN30 Pro"},
                       {"connected", connected}});
     }
+    void sendPlayerConnected(int player) {
+        sendJson(json{{"event", "input.player_connected"},
+                      {"player", player},
+                      {"name", "8BitDo SN30 Pro"},
+                      {"vid_pid", "2dc8:6101"}});
+    }
 
     void sampleFrame(std::uint32_t bid) {
         const auto it = bufferFds_.find(bid);
@@ -270,6 +300,8 @@ private:
     bool injectInput_{false};
     bool injectForeignStop_{false};
     bool injectDeviceState_{false};
+    bool injectPlayerConnected_{false};
+    bool injectPlayerConnectedSetup_{false};
 };
 
 // Records the highest param-snapshot seq and value it ever sees, so the test
@@ -408,6 +440,74 @@ TEST(LocalBackendIntegration, deviceStateConnectedReachesRunningApp) {
 
     EXPECT_EQ(rc, 0);
     EXPECT_TRUE(app.sawConnected());  // device_state{connected:true} reached Joystick
+}
+
+// Reads Joystick(player=1)::isConnected() each frame. The multiplayer input
+// pump announces pads with input.player_connected {player}, NOT device_state;
+// without handling that event, isConnected() stays false for every slot and
+// multiplayer games (Snake's 2-player mode) run all-AI. Regression for "all
+// snakes always AI controlled".
+class PlayerSlotObserverApp final : public cube::CubeApp {
+public:
+    PlayerSlotObserverApp() : cube::CubeApp("itest", 120) {}
+    bool loop() override {
+        screen(cube::ScreenNumber::front).setPixel(0, 0, cube::Color::red());
+        if (joystick1_.isConnected()) {
+            sawConnected_ = true;
+        }
+        return ++frame_ < kFrames;
+    }
+    [[nodiscard]] bool sawConnected() const { return sawConnected_; }
+
+private:
+    cube::Joystick joystick1_{1};  // player slot 1 (Player 2)
+    int frame_{0};
+    bool sawConnected_{false};
+};
+
+TEST(LocalBackendIntegration, playerConnectedMarksThatSlotConnected) {
+    FakeCubed fake;
+    fake.enablePlayerConnectedInjection();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    PlayerSlotObserverApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(app.sawConnected());  // player_connected{player:1} reached Joystick(1)
+}
+
+// Regression for cube#9 cold-path: a player_connected that arrives DURING SETUP
+// (before the I/O thread is spawned) must still reach the app. cubed re-delivers
+// the focus-gain payload the moment a supervised-launched app's name binds —
+// which is while LocalBackend is mid-setup doing buffer.register / get-all. The
+// setup read loop used to silently drop those events, so a pad seated before
+// launch never connected and multiplayer Snake ran all-AI. The fix buffers
+// non-param setup-phase events and replays them when the I/O thread starts.
+TEST(LocalBackendIntegration, playerConnectedDuringSetupReachesApp) {
+    FakeCubed fake;
+    fake.enablePlayerConnectedDuringSetup();
+    std::thread server([&] { fake.serve(); });
+
+    ::setenv("CUBE_BACKEND", "local", 1);
+    ::setenv("CUBE_HOST", fake.path().c_str(), 1);
+
+    PlayerSlotObserverApp app;
+    const int rc = cube::run(app);
+
+    ::unsetenv("CUBE_BACKEND");
+    ::unsetenv("CUBE_HOST");
+    server.join();
+
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(app.sawConnected());  // setup-phase player_connected buffered & replayed
 }
 
 TEST(LocalBackendIntegration, fullHandshakePresentAndScmRights) {

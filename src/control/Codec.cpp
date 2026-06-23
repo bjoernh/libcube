@@ -83,11 +83,12 @@ using nlohmann::json;
                             .t_us = j.contains("t_us") ? j.at("t_us").get<std::int64_t>() : 0,
                             .kind = str("type"),
                             .code = str("code"),
-                            .value = i32("value")};
+                            .value = i32("value"),
+                            .player = static_cast<std::uint8_t>(u32("player"))};
     }
     if (name == "input.snapshot") {
         EvInputSnapshot ev{.input_seq = u64("input_seq"), .device = str("device"), .keys = {},
-                           .abs = {}};
+                           .abs = {}, .player = static_cast<std::uint8_t>(u32("player"))};
         if (j.contains("keys") && j.at("keys").is_object()) {
             for (const auto& [k, vj] : j.at("keys").items()) {
                 ev.keys.emplace(k, vj.get<std::int32_t>());
@@ -101,10 +102,18 @@ using nlohmann::json;
         return ev;
     }
     if (name == "input.dropped") {
-        return EvInputDropped{.since_seq = u64("since_seq")};
+        return EvInputDropped{.since_seq = u64("since_seq"),
+                              .player = static_cast<std::uint8_t>(u32("player"))};
     }
     if (name == "input.device_state") {
         return EvInputDeviceState{.device = str("device"), .connected = boolean("connected")};
+    }
+    if (name == "input.player_connected") {
+        return EvInputPlayerConnected{.player = static_cast<std::uint8_t>(u32("player")),
+                                      .name = str("name"), .vid_pid = str("vid_pid")};
+    }
+    if (name == "input.player_disconnected") {
+        return EvInputPlayerDisconnected{.player = static_cast<std::uint8_t>(u32("player"))};
     }
     if (name == "power.state") {
         return EvPowerState{.state = str("state")};

@@ -1,3 +1,68 @@
+libcube (2.2.2) unstable; urgency=medium
+
+  * release: integrate the gamepad-mapping input work (per-player InputState,
+    Start/Select/Guide buttons, canonical D-pad decode, coldplug consumer fix,
+    CUBE_INPUT_DEBUG) onto main, alongside main's CI pipeline, IMU orientation
+    fix, and the finished RemoteBackend SOCK_STREAM tests.
+  * build: bump the CMake project/library VERSION (was stale at 2.0.2) to match
+    the Debian package version. SOVERSION stays 2 — ABI-compatible, libcube2.so
+    soname unchanged.
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 22 Jun 2026 19:18:27 +0200
+
+libcube (2.2.1) unstable; urgency=medium
+
+  * input: fix the coldplug gamepad gap on the consumer side (LEDCube/cube#9).
+    A supervised-launched app focuses *before* it connects, so cubed re-delivers
+    the focus-gain payload (focus.gained + input.snapshot + input.player_connected)
+    the instant the app's name binds — which lands while LocalBackend is still
+    in its synchronous setup phase (buffer.register / get-all), before the I/O
+    thread starts. ControlPlaneClient::request() used to silently DROP every
+    event read during setup, so those one-shot connect signals were lost: every
+    Joystick(slot).isConnected() stayed false and multiplayer games ran all-AI
+    even with pads seated before launch. Now request() parks non-param setup
+    events (param events stay dropped — the get-all is their authority) and the
+    I/O thread replays them via takePendingEvents() before reading the socket.
+    The event-dispatch switch is extracted into handleEvent() so the replayed
+    and live paths are identical. ABI-compatible (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 16 Jun 2026 10:02:49 +0200
+
+libcube (2.2.0) unstable; urgency=medium
+
+  * observability: add CUBE_INPUT_DEBUG, an opt-in trace of the input path in
+    the on-cube backend (LocalBackend) — the consumer-side mirror of cubed's
+    CUBED_INPUT_DEBUG. When set, libcube logs each inbound connectivity event
+    (input.player_connected/_disconnected, input.snapshot, input.device_state,
+    input.dropped) and every decoded code with its outcome ("abs_x=255 -> axis
+    norm=0.0078", "right=1 -> btn down", "-> ignored (unmapped)"), at a new
+    LogLevel::debug via sd-journal (SYSLOG_IDENTIFIER=libcube). Silent and
+    behaviour-neutral when unset. Aids diagnosing the coldplug gamepad gap
+    (LEDCube/cube#9): shows whether a seated pad's connect signal reaches the
+    app and whether D-pad codes arrive folded or raw. ABI-compatible
+    (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 16 Jun 2026 08:11:26 +0200
+
+libcube (2.1.1) unstable; urgency=medium
+
+  * input: decode the canonical D-pad buttons. cubed's tier-1 profile folds a
+    pad's hat/stick into the canonical buttons "up"/"down"/"left"/"right" (no
+    raw abs_hat0x/y reaches apps anymore), but btnFromWireName only knew
+    btn_a..btn_mode and silently dropped the D-pad — so D-pad navigation was
+    dead in every libcube app (e.g. the launcher). Map up/down/left/right (and
+    the btn_dpad_* aliases) to Btn::DPad*. ABI-compatible (libcube2.so internal).
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 15 Jun 2026 11:55:00 +0200
+
+libcube (2.1.0) unstable; urgency=medium
+
+  * Minor version bump for the coordinated LED Cube 2.0 release
+    (gamepad-mapping: canonical buttons, device profiles, multiplayer,
+    tier-2 bindings + admin/companion surface).
+
+ -- Björn Hauffe <oss@64b.de>  Mon, 15 Jun 2026 09:11:35 +0200
+
 libcube (2.0.2) unstable; urgency=medium
 
   * Fix controller connection ("0-player" bug): LocalBackend ignored

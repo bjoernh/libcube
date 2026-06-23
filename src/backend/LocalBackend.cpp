@@ -19,6 +19,8 @@
 #include <exception>
 #include <mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -35,68 +37,69 @@ struct Shared {
     BufferPool* pool = nullptr;
 };
 
-/// Best-effort normaliser for raw evdev abs values. cubed forwards raw values
-/// without per-axis ranges, so we assume the common signed-16 stick range; the
-/// D-pad arrives as a hat and is exact. Analog triggers over LocalBackend are
-/// therefore approximate (no Wave D app relies on them).
+/// Scale for axis values. The upstream gamepad profile (cube-input) now reads
+/// each device's EVIOCGABS range and rescales every axis to signed full-scale
+/// before it reaches us, so a fixed divisor is correct here; hat→D-pad folding
+/// likewise happens in the profile, not in this backend.
 constexpr float kAbsNorm = 32767.0F;
 
-/// Route one cubed input code ("btn_a", "abs_x", "abs_hat0x", …) into the
-/// global InputState. Unmapped codes (mouse buttons, system keys) are ignored.
-void applyInputCode(std::string_view code, std::int32_t value) {
-    InputState& in = globalInput();
-    if (code == "abs_hat0x") {
-        in.feedHatX(value);
-    } else if (code == "abs_hat0y") {
-        in.feedHatY(value);
-    } else if (code == "abs_x") {
-        float val = 0.0F;
-        if (value >= 0 && value <= 255) {
-            val = static_cast<float>(value - 127) / 127.0F;
-        } else {
-            val = static_cast<float>(value) / kAbsNorm;
+/// Whether CUBE_INPUT_DEBUG is set to a truthy value. When on, the input path
+/// traces every inbound connectivity event and decoded code to the journal
+/// (LogLevel::debug, SYSLOG_IDENTIFIER=libcube) — the consumer-side mirror of
+/// cubed's CUBED_INPUT_DEBUG, for diagnosing what cubed actually delivers (e.g.
+/// raw `abs_x=255` vs a folded `right`, or a missing `input.player_connected`).
+/// Read once and cached; an empty value or "0"/"false"/"off"/"no" means off.
+[[nodiscard]] bool inputDebugEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* v = std::getenv("CUBE_INPUT_DEBUG");
+        if (v == nullptr || v[0] == '\0') {
+            return false;
         }
-        in.feedAxis(Axis::LeftX, val);
-        in.feedButton(Btn::DPadLeft, val < -0.5F);
-        in.feedButton(Btn::DPadRight, val > 0.5F);
-    } else if (code == "abs_y") {
-        float val = 0.0F;
-        if (value >= 0 && value <= 255) {
-            val = static_cast<float>(value - 127) / 127.0F;
-        } else {
-            val = static_cast<float>(value) / kAbsNorm;
-        }
-        in.feedAxis(Axis::LeftY, val);
-        in.feedButton(Btn::DPadUp, val < -0.5F);
-        in.feedButton(Btn::DPadDown, val > 0.5F);
-    } else if (const auto btn = btnFromWireName(code)) {
+        const std::string_view s{v};
+        return s != "0" && s != "false" && s != "off" && s != "no";
+    }();
+    return enabled;
+}
+
+/// "p{player} {code}={value}" — the common prefix for a traced code. Only built
+/// on the debug path, so the std::string allocation never happens in release.
+[[nodiscard]] std::string traceCode(unsigned player, std::string_view code, std::int32_t value) {
+    return "p" + std::to_string(player) + " " + std::string{code} + "=" + std::to_string(value);
+}
+
+/// Route one cubed input code ("btn_a", "abs_x", …) into the given player's
+/// InputState. Buttons and axes are applied verbatim — per-model normalization
+/// and hat→D-pad folding happen upstream in the profile. Unmapped codes (mouse
+/// buttons, system keys, …) are ignored. With CUBE_INPUT_DEBUG set, the decode
+/// outcome (which button/axis, or "ignored") is traced so a raw-axis vs folded-
+/// D-pad mismatch (cube#9) is visible from libcube's side.
+void applyInputCode(std::string_view code, std::int32_t value, unsigned player = 0) {
+    InputState& in = globalInput(player);
+    if (const auto btn = btnFromWireName(code)) {
         in.feedButton(*btn, value != 0);
+        if (inputDebugEnabled()) {
+            journalLog(LogLevel::debug, "input.code",
+                       traceCode(player, code, value) + (value != 0 ? " -> btn down" : " -> btn up"));
+        }
     } else if (const auto axis = axisFromWireName(code)) {
-        in.feedAxis(*axis, static_cast<float>(value) / kAbsNorm);
+        const float norm = static_cast<float>(value) / kAbsNorm;
+        in.feedAxis(*axis, norm);
+        if (inputDebugEnabled()) {
+            journalLog(LogLevel::debug, "input.code",
+                       traceCode(player, code, value) + " -> axis norm=" + std::to_string(norm));
+        }
+    } else if (inputDebugEnabled()) {
+        journalLog(LogLevel::debug, "input.code", traceCode(player, code, value) + " -> ignored (unmapped)");
     }
 }
 
-/// Drain inbound messages until EOF / app.stopped (for *this* app). Runs on
-/// the I/O thread. `self_name` is this app's registered name: `app.stopped`
-/// is a broadcast lifecycle notification cubed fans out to every connection,
-/// so a persistent app (e.g. the launcher) must ignore stops for *other*
-/// apps and only tear down when it is itself the one being stopped.
-void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
-            const std::string& self_name) {
-    while (true) {
-        auto inbound = client.receive();
-        if (!inbound.has_value()) {
-            const std::lock_guard<std::mutex> lock(shared.mutex);
-            shared.shutdown = true;
-            shared.cv.notify_all();
-            return;
-        }
-        if (std::holds_alternative<WireResponse>(*inbound)) {
-            continue;  // no outstanding synchronous requests after setup
-        }
-        const auto& ev = std::get<WireEvent>(*inbound);
-
-        if (const auto* rel = std::get_if<EvBufferRelease>(&ev)) {
+/// Dispatch one decoded event to the app-visible state (param store, global
+/// input, buffer pool). Returns true iff this event means "tear down" — i.e. an
+/// `app.stopped` naming *this* app — in which case `shared.shutdown` has been
+/// set and the caller should stop. `self_name` is this app's registered name.
+bool handleEvent(const WireEvent& ev, Shared& shared, ParamStore& store,
+                 const std::string& self_name) {
+    if (const auto* rel = std::get_if<EvBufferRelease>(&ev)) {
             const std::lock_guard<std::mutex> lock(shared.mutex);
             const int slot = shared.pool->slotForBufferId(rel->buffer_id);
             if (slot >= 0) {
@@ -108,32 +111,65 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
         } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
             store.setMany(psc->values);
         } else if (const auto* ie = std::get_if<EvInputEvent>(&ev)) {
-            applyInputCode(ie->code, ie->value);
+            applyInputCode(ie->code, ie->value, ie->player);
         } else if (const auto* is = std::get_if<EvInputSnapshot>(&ev)) {
-            // cubed emits a snapshot on focus gain and on (re)connect; a named
-            // device means a controller is present, so treat it as connected.
-            // This is the focus-gain path, where no fresh device_state precedes
-            // the snapshot.
+            // cubed emits a snapshot on focus gain and on (re)connect, tagged
+            // with the player slot it describes; a named device means that slot
+            // has a controller, so treat it as connected. This is the focus-gain
+            // path, where no fresh player_connected precedes the snapshot.
+            if (inputDebugEnabled()) {
+                journalLog(LogLevel::debug, "input.snapshot",
+                           "p" + std::to_string(static_cast<unsigned>(is->player)) + " device='" +
+                               is->device + "' keys=" + std::to_string(is->keys.size()) +
+                               " abs=" + std::to_string(is->abs.size()) +
+                               " -> connected=" + (is->device.empty() ? "false" : "true"));
+            }
             if (!is->device.empty()) {
-                globalInput().setConnected(true);
+                globalInput(is->player).setConnected(true);
             }
             for (const auto& [code, val] : is->keys) {
-                applyInputCode(code, val);
+                applyInputCode(code, val, is->player);
             }
             for (const auto& [code, val] : is->abs) {
-                applyInputCode(code, val);
+                applyInputCode(code, val, is->player);
             }
+        } else if (const auto* conn = std::get_if<EvInputPlayerConnected>(&ev)) {
+            // Authoritative per-player connect (cube-gamepad "Wire-format
+            // changes"). The multiplayer pump emits THIS — not device_state — so
+            // without handling it every Joystick(slot).isConnected() is stuck
+            // false on the cube and games gating input on it run all-AI.
+            if (inputDebugEnabled()) {
+                journalLog(LogLevel::debug, "input.player_connected",
+                           "p" + std::to_string(static_cast<unsigned>(conn->player)) + " name='" +
+                               conn->name + "' vid_pid='" + conn->vid_pid + "'");
+            }
+            globalInput(conn->player).setConnected(true);
+        } else if (const auto* disc = std::get_if<EvInputPlayerDisconnected>(&ev)) {
+            if (inputDebugEnabled()) {
+                journalLog(LogLevel::debug, "input.player_disconnected",
+                           "p" + std::to_string(static_cast<unsigned>(disc->player)));
+            }
+            globalInput(disc->player).setConnected(false);
+            globalInput(disc->player).clearEdges();
         } else if (const auto* ds = std::get_if<EvInputDeviceState>(&ev)) {
-            // Authoritative controller connect/disconnect (SYS §5.7.1). Without
-            // this, connected_ is stuck at its disconnected default under cubed
-            // and every Joystick::isConnected() returns false on the cube even
-            // with a pad attached.
+            // Legacy single-controller connect/disconnect (SYS §5.7.1): the
+            // pre-multiplayer / --input-device path that targets slot 0 only.
+            if (inputDebugEnabled()) {
+                journalLog(LogLevel::debug, "input.device_state",
+                           "device='" + ds->device +
+                               "' connected=" + (ds->connected ? "true" : "false"));
+            }
             globalInput().setConnected(ds->connected);
             if (!ds->connected) {
                 globalInput().clearEdges();
             }
-        } else if (std::holds_alternative<EvInputDropped>(ev)) {
-            globalInput().clearEdges();
+        } else if (const auto* dr = std::get_if<EvInputDropped>(&ev)) {
+            if (inputDebugEnabled()) {
+                journalLog(LogLevel::debug, "input.dropped",
+                           "p" + std::to_string(static_cast<unsigned>(dr->player)) +
+                               " since_seq=" + std::to_string(dr->since_seq));
+            }
+            globalInput(dr->player).clearEdges();
         } else if (const auto* stopped = std::get_if<EvAppStopped>(&ev)) {
             // Only a stop targeting *this* app means "tear down". Broadcasts
             // about other apps stopping are informational and must be ignored
@@ -143,10 +179,39 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
                 const std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.shutdown = true;
                 shared.cv.notify_all();
-                return;
+                return true;
             }
         }
-        // present.displayed / power.state: ignored in Wave B (latency lands later).
+    // present.displayed / power.state: ignored in Wave B (latency lands later).
+    return false;
+}
+
+/// Drain inbound messages until EOF / app.stopped (for *this* app). Runs on
+/// the I/O thread. First replays any events parked during the synchronous setup
+/// phase (the cube#9 focus-gain payload that cubed re-delivers the moment this
+/// app's name binds — see ControlPlaneClient::takePendingEvents) so a pad seated
+/// before launch is not lost, then reads live events from the socket.
+void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
+            const std::string& self_name) {
+    for (const auto& ev : client.takePendingEvents()) {
+        if (handleEvent(ev, shared, store, self_name)) {
+            return;  // stopped during setup (shutdown already signalled)
+        }
+    }
+    while (true) {
+        auto inbound = client.receive();
+        if (!inbound.has_value()) {
+            const std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.shutdown = true;
+            shared.cv.notify_all();
+            return;
+        }
+        if (std::holds_alternative<WireResponse>(*inbound)) {
+            continue;  // no outstanding synchronous requests after setup
+        }
+        if (handleEvent(std::get<WireEvent>(*inbound), shared, store, self_name)) {
+            return;
+        }
     }
 }
 
@@ -165,6 +230,11 @@ void packInto(CubeApp& app, std::span<std::uint16_t> dst) {
 LocalBackend::LocalBackend(std::string socketPath) : socketPath_(std::move(socketPath)) {}
 
 int LocalBackend::run(CubeApp& app) {
+    if (inputDebugEnabled()) {
+        journalLog(LogLevel::debug, "input",
+                   "CUBE_INPUT_DEBUG active: tracing input events for app '" +
+                       std::string{app.name()} + "'");
+    }
     // ── Setup phase (exceptions propagate to cube::run → caller's main) ──────
     ControlPlaneClient client{std::make_unique<SeqpacketConn>(SeqpacketConn::connect(socketPath_))};
     std::string mode = "local";
