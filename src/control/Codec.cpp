@@ -10,6 +10,21 @@ namespace {
 
 using nlohmann::json;
 
+/// Wire token for a buffer format (cube-proto value.rs Format).
+[[nodiscard]] const char* formatToken(BufferFormat f) {
+    return f == BufferFormat::Argb8888 ? "ARGB8888" : "RGB565";
+}
+
+/// Wire token for an overlay input mode (cube-proto request.rs OverlayInputMode).
+[[nodiscard]] const char* inputModeToken(OverlayInputMode m) {
+    return m == OverlayInputMode::Modal ? "modal" : "none";
+}
+
+/// Wire token for a transition kind (cube-proto request.rs TransitionKind).
+[[nodiscard]] const char* transitionKindToken(TransitionKind k) {
+    return k == TransitionKind::Crossfade ? "crossfade" : "cut";
+}
+
 /// Decode a cube-proto ParamValue object: {"type":"float","value":0.5}.
 /// Color / vec2 / vec3 are stored as their string / best-effort form; the
 /// app-facing types we support are bool / int / float / string / enum.
@@ -121,6 +136,9 @@ using nlohmann::json;
     if (name == "app.stopped") {
         return EvAppStopped{.app = str("app")};
     }
+    if (name == "overlay.dismissed") {
+        return EvOverlayDismissed{.layer = u32("layer"), .reason = str("reason")};
+    }
     if (name == "frame_stream.bound") {
         return EvFrameStreamBound{.max_inflight = u32("max_inflight"),
                                   .policy = str("policy"),
@@ -147,15 +165,67 @@ std::string encodeRegister(std::uint64_t id, std::string_view name, std::string_
 }
 
 std::string encodeBufferRegister(std::uint64_t id, std::uint32_t bufferId, std::uint32_t width,
-                                 std::uint32_t height, std::uint32_t stride, std::uint32_t size) {
-    const json j{{"cmd", "buffer.register"}, {"id", id},     {"buffer_id", bufferId},
-                 {"format", "RGB565"},       {"width", width}, {"height", height},
+                                 std::uint32_t height, std::uint32_t stride, std::uint32_t size,
+                                 BufferFormat format) {
+    const json j{{"cmd", "buffer.register"}, {"id", id},          {"buffer_id", bufferId},
+                 {"format", formatToken(format)}, {"width", width}, {"height", height},
                  {"stride", stride},          {"size", size}};
     return j.dump();
 }
 
-std::string encodePresent(std::uint64_t id, std::uint64_t seq, std::uint32_t bufferId) {
-    const json j{{"cmd", "present"}, {"id", id}, {"seq", seq}, {"buffer_id", bufferId}};
+std::string encodePresent(std::uint64_t id, std::uint64_t seq, std::uint32_t bufferId,
+                          std::optional<std::uint32_t> layer) {
+    json j{{"cmd", "present"}, {"id", id}, {"seq", seq}, {"buffer_id", bufferId}};
+    // Omit `layer` when targeting the base layer (absent or 0) so the legacy
+    // present shape stays byte-identical (cube-proto skip_serializing_if).
+    if (layer.has_value() && *layer != 0) {
+        j["layer"] = *layer;
+    }
+    return j.dump();
+}
+
+std::string encodeOverlayAcquire(std::uint64_t id, std::optional<std::int32_t> z,
+                                 std::optional<OverlayInputMode> input) {
+    json j{{"cmd", "overlay.acquire"}, {"id", id}};
+    if (z.has_value()) {
+        j["z"] = *z;
+    }
+    if (input.has_value()) {
+        j["input"] = inputModeToken(*input);
+    }
+    return j.dump();
+}
+
+std::string encodeOverlayRelease(std::uint64_t id, std::uint32_t layer) {
+    const json j{{"cmd", "overlay.release"}, {"id", id}, {"layer", layer}};
+    return j.dump();
+}
+
+namespace {
+[[nodiscard]] json transitionObject(const TransitionSpec& t) {
+    json spec{{"kind", transitionKindToken(t.kind)}};
+    if (t.duration_ms.has_value()) {
+        spec["duration_ms"] = *t.duration_ms;
+    }
+    return spec;
+}
+}  // namespace
+
+std::string encodeLaunch(std::uint64_t id, std::string_view app,
+                         std::optional<TransitionSpec> transition) {
+    json j{{"cmd", "launch"}, {"id", id}, {"app", app}};
+    if (transition.has_value()) {
+        j["transition"] = transitionObject(*transition);
+    }
+    return j.dump();
+}
+
+std::string encodeFocus(std::uint64_t id, std::string_view app,
+                        std::optional<TransitionSpec> transition) {
+    json j{{"cmd", "focus"}, {"id", id}, {"app", app}};
+    if (transition.has_value()) {
+        j["transition"] = transitionObject(*transition);
+    }
     return j.dump();
 }
 

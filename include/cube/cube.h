@@ -12,6 +12,7 @@
 #include <cube/Imu.h>
 #include <cube/Joystick.h>
 #include <cube/Midi.h>
+#include <cube/Overlay.h>
 #include <cube/Params.h>
 #include <cube/Run.h>
 #include <cube/Screen.h>

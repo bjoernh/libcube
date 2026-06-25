@@ -92,11 +92,11 @@ void ControlPlaneClient::handshake(std::string_view appName, std::string_view mo
 
 void ControlPlaneClient::registerBuffer(std::uint32_t bufferId, int fd, std::uint32_t width,
                                         std::uint32_t height, std::uint32_t stride,
-                                        std::uint32_t size) {
+                                        std::uint32_t size, BufferFormat format) {
     const std::uint64_t id = nextId_++;
     const WireResponse resp =
-        request(id, codec::encodeBufferRegister(id, bufferId, width, height, stride, size), fd,
-                "buffer.register");
+        request(id, codec::encodeBufferRegister(id, bufferId, width, height, stride, size, format),
+                fd, "buffer.register");
     if (!resp.ok) {
         throw HandshakeFailedError{"buffer.register rejected: " + resp.error_code + " " +
                                    resp.error_message};
@@ -155,9 +155,53 @@ bool ControlPlaneClient::fetchInitialParams(std::string_view appName, ParamStore
     return true;
 }
 
-bool ControlPlaneClient::sendPresent(std::uint64_t seq, std::uint32_t bufferId) noexcept {
+bool ControlPlaneClient::sendPresent(std::uint64_t seq, std::uint32_t bufferId,
+                                     std::optional<std::uint32_t> layer) noexcept {
     const std::uint64_t id = nextId_++;
-    return conn_->send(codec::encodePresent(id, seq, bufferId), std::nullopt);
+    return conn_->send(codec::encodePresent(id, seq, bufferId, layer), std::nullopt);
+}
+
+std::optional<std::uint32_t>
+ControlPlaneClient::acquireOverlay(OverlayInputMode input, std::optional<std::int32_t> z) {
+    const std::uint64_t id = nextId_++;
+    const WireResponse resp = request(
+        id, codec::encodeOverlayAcquire(id, z, input), std::nullopt, "overlay.acquire");
+    if (!resp.ok) {
+        if (resp.error_code == "EPERM") {
+            throw OverlayNotPermittedError{"overlay.acquire denied: " + resp.error_message};
+        }
+        journalLog(LogLevel::warning, "overlay.acquire",
+                   "overlay.acquire rejected: " + resp.error_code + " " + resp.error_message);
+        return std::nullopt;
+    }
+    using nlohmann::json;
+    const json result = json::parse(resp.result_json, nullptr, false);
+    if (result.is_discarded() || !result.is_object() || !result.contains("layer") ||
+        !result.at("layer").is_number()) {
+        return std::nullopt;
+    }
+    return result.at("layer").get<std::uint32_t>();
+}
+
+bool ControlPlaneClient::releaseOverlay(std::uint32_t layer) {
+    const std::uint64_t id = nextId_++;
+    const WireResponse resp =
+        request(id, codec::encodeOverlayRelease(id, layer), std::nullopt, "overlay.release");
+    return resp.ok;
+}
+
+bool ControlPlaneClient::launchApp(std::string_view app, std::optional<TransitionSpec> transition) {
+    const std::uint64_t id = nextId_++;
+    const WireResponse resp =
+        request(id, codec::encodeLaunch(id, app, transition), std::nullopt, "launch");
+    return resp.ok;
+}
+
+bool ControlPlaneClient::focusApp(std::string_view app, std::optional<TransitionSpec> transition) {
+    const std::uint64_t id = nextId_++;
+    const WireResponse resp =
+        request(id, codec::encodeFocus(id, app, transition), std::nullopt, "focus");
+    return resp.ok;
 }
 
 std::optional<EvFrameStreamBound>

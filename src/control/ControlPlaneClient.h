@@ -38,9 +38,11 @@ public:
                    std::optional<std::string_view> sessionToken = std::nullopt);
 
     /// Register one framebuffer, passing its fd over SCM_RIGHTS. Throws on
-    /// rejection.
+    /// rejection. `format` is RGB565 for base/app layers (the default) and
+    /// ARGB8888 for overlay layers (SDS v7 §5.13 — real alpha for `over`).
     void registerBuffer(std::uint32_t bufferId, int fd, std::uint32_t width,
-                        std::uint32_t height, std::uint32_t stride, std::uint32_t size);
+                        std::uint32_t height, std::uint32_t stride, std::uint32_t size,
+                        BufferFormat format = BufferFormat::Rgb565);
 
     /// Send describe + get-all and seed `store`. On EUNKNOWN (cubed has not
     /// implemented them yet) logs once and returns false — the caller runs
@@ -48,7 +50,33 @@ public:
     bool fetchInitialParams(std::string_view appName, class ParamStore& store);
 
     /// Send a present request (no fd). Returns false on transport error.
-    bool sendPresent(std::uint64_t seq, std::uint32_t bufferId) noexcept;
+    /// `layer` targets a compositor overlay layer (the id returned by
+    /// `acquireOverlay`); omitted or 0 presents into this connection's base
+    /// layer (the v6 behaviour). SDS v7 §5.13, §6.1.
+    bool sendPresent(std::uint64_t seq, std::uint32_t bufferId,
+                     std::optional<std::uint32_t> layer = std::nullopt) noexcept;
+
+    /// Acquire a client overlay layer over this connection's own base
+    /// (`overlay.acquire`, SDS v7 §5.13/§6.1). `input` selects the input mode —
+    /// `Modal` grabs non-reserved controller input to the overlay owner while
+    /// shown (§5.7.1). `z` is the optional stacking order (daemon default 1 when
+    /// nullopt). Returns the assigned layer id, or std::nullopt on a non-EPERM
+    /// failure. Throws OverlayNotPermittedError if the client lacks overlay
+    /// capability (EPERM). Setup/single-reader phase only (uses request()).
+    [[nodiscard]] std::optional<std::uint32_t>
+    acquireOverlay(OverlayInputMode input, std::optional<std::int32_t> z = std::nullopt);
+
+    /// Release an overlay layer acquired with `acquireOverlay`
+    /// (`overlay.release`). Returns true on an OK response. The owner also
+    /// receives an `overlay.dismissed {reason:"released"}` event.
+    bool releaseOverlay(std::uint32_t layer);
+
+    /// Request a focus change to `app`, optionally carrying a transition hint
+    /// (`launch` / `focus`, SDS v7 §5.13/§6.1). Absent transition ⇒ daemon
+    /// default. Returns true on an OK response. Throws HandshakeFailedError on a
+    /// closed connection (uses request()); intended for launcher-style clients.
+    bool launchApp(std::string_view app, std::optional<TransitionSpec> transition = std::nullopt);
+    bool focusApp(std::string_view app, std::optional<TransitionSpec> transition = std::nullopt);
 
     /// RemoteBackend setup: synchronously read inbound messages (dropping
     /// responses and non-bound events) until a frame_stream.bound event

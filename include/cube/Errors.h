@@ -48,4 +48,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+/// Overlay capability denied: an `overlay.acquire` from a client without overlay
+/// capability (cubed replies `EPERM`, SDS v7 §5.13/§6.1). Surfaced distinctly so
+/// callers can tell capability denial from a transport/other failure.
+class OverlayNotPermittedError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 }  // namespace cube

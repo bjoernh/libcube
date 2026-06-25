@@ -10,6 +10,35 @@
 
 namespace cube::detail {
 
+// ── Compositor wire enums (SDS v7 §5.13, §6.1) ──────────────────────────────
+// Internal mirrors of cube-proto's overlay/transition enums (the public,
+// app-facing copies live in <cube/Overlay.h>). Kept here so the hand-rolled
+// Codec and ControlPlaneClient can speak the wire without pulling a public
+// header into the private control layer.
+
+/// Pixel format for a registered buffer (cube-proto value.rs `Format`). Base/app
+/// layers are RGB565 (no alpha); overlay layers are ARGB8888 (real alpha for
+/// `over` compositing). Serializes to exactly "RGB565" | "ARGB8888".
+enum class BufferFormat { Rgb565, Argb8888 };
+
+/// Input mode requested at `overlay.acquire` (cube-proto request.rs
+/// `OverlayInputMode`). `None` = purely visual (input keeps flowing to the
+/// focused base app); `Modal` = grab non-reserved controller input to the
+/// overlay owner while shown (§5.7.1). Serializes to "none" | "modal".
+enum class OverlayInputMode { None, Modal };
+
+/// Transition kind on a focus change (cube-proto request.rs `TransitionKind`).
+/// Serializes to "cut" | "crossfade".
+enum class TransitionKind { Cut, Crossfade };
+
+/// Animated transition carried on `launch` / `focus` (cube-proto request.rs
+/// `TransitionSpec`). `duration_ms` is omitted on the wire when unset (daemon
+/// default; `0` ≡ cut). Only `kind` and `duration_ms` exist (deny_unknown_fields).
+struct TransitionSpec {
+    TransitionKind kind{TransitionKind::Cut};
+    std::optional<std::uint32_t> duration_ms{};
+};
+
 // ── Decoded inbound messages ────────────────────────────────────────────────
 // cubed sends two kinds of message on the control connection: responses to
 // our requests (carry `"ok"`) and unsolicited events (carry `"event"`).
@@ -102,6 +131,14 @@ struct EvFrameStreamBound {
     std::uint32_t expected_payload_bytes{0};
     std::string mtu_hint;
 };
+/// A client overlay is no longer composed (cube-proto event.rs
+/// `Event::OverlayDismissed`, SDS v7 §5.13/§6.1). On receipt the owner MUST stop
+/// presenting into `layer`. `reason` is the snake_case wire token — one of
+/// "released" | "focus_lost" | "blanked".
+struct EvOverlayDismissed {
+    std::uint32_t layer{0};
+    std::string reason;
+};
 /// Any event we don't model explicitly.
 struct EvUnknown {
     std::string name;
@@ -111,7 +148,7 @@ using WireEvent =
     std::variant<EvPresentDisplayed, EvBufferRelease, EvParamChanged, EvParamsChanged,
                  EvInputEvent, EvInputSnapshot, EvInputDropped, EvInputDeviceState,
                  EvInputPlayerConnected, EvInputPlayerDisconnected, EvPowerState, EvAppStopped,
-                 EvFrameStreamBound, EvUnknown>;
+                 EvFrameStreamBound, EvOverlayDismissed, EvUnknown>;
 
 /// A decoded inbound message is either a response or an event.
 using Inbound = std::variant<WireResponse, WireEvent>;

@@ -33,6 +33,7 @@ if(UNIX AND NOT APPLE)
         integration/CubedProtocol_test.cpp
         integration/FrameSocket_test.cpp
         integration/RemoteBackend_test.cpp
+        integration/ClientOverlay_test.cpp
         integration/ImuIio_test.cpp
     )
 endif()
