@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -269,6 +270,11 @@ int LocalBackend::run(CubeApp& app) {
     std::uint64_t seq = 0;
     bool stop = false;
     while (!stop) {
+        // Wall-clock frame start, captured before the back-pressure wait so a
+        // cube that cannot keep up (the wait alone exceeds the period) adds no
+        // extra sleep — back-pressure stays the ceiling. See the pacing sleep
+        // at the end of the loop.
+        const auto frame_start = std::chrono::steady_clock::now();
         int slot = -1;
         {
             std::unique_lock<std::mutex> lock(shared.mutex);
@@ -306,6 +312,23 @@ int LocalBackend::run(CubeApp& app) {
             break;
         }
         ++seq;
+
+        // Frame pacing — parity with SdlBackend (src/backend/SdlBackend.cpp).
+        // The production path is otherwise paced *only* by buffer-release
+        // back-pressure, which is not a stable cadence across a focus handoff:
+        // cubed's latest-frame-wins ledger Replaced-releases a burst of frames
+        // right after focus is gained, so without a wall-clock floor a
+        // per-frame libcube animation fast-forwards for the ~1-2 s it takes the
+        // pipeline back-pressure to settle. Sleeping out the remainder of the
+        // app's frame period makes animation speed track getFps() regardless of
+        // release cadence; when the cube cannot keep up, `elapsed` already
+        // exceeds `period` and no sleep is added (back-pressure dominates).
+        const auto period =
+            std::chrono::milliseconds{1000 / std::max(1, app.getFps())};
+        const auto elapsed = std::chrono::steady_clock::now() - frame_start;
+        if (elapsed < period) {
+            std::this_thread::sleep_for(period - elapsed);
+        }
     }
 
     // ── Shutdown ─────────────────────────────────────────────────────────────
