@@ -2,6 +2,8 @@
 
 #include "ParamStore.h"
 
+#include <cube/Overlay.h>
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -11,33 +13,24 @@
 namespace cube::detail {
 
 // ── Compositor wire enums (SDS v7 §5.13, §6.1) ──────────────────────────────
-// Internal mirrors of cube-proto's overlay/transition enums (the public,
-// app-facing copies live in <cube/Overlay.h>). Kept here so the hand-rolled
-// Codec and ControlPlaneClient can speak the wire without pulling a public
-// header into the private control layer.
+// R6.3: there is ONE set of overlay/transition public types — the app-facing
+// copies in <cube/Overlay.h>. The private control layer speaks the wire through
+// those same types (aliased into `detail` below so existing qualified names such
+// as `cube::detail::TransitionSpec` keep resolving); there is no duplicate enum
+// set to drift out of sync.
 
 /// Pixel format for a registered buffer (cube-proto value.rs `Format`). Base/app
 /// layers are RGB565 (no alpha); overlay layers are ARGB8888 (real alpha for
-/// `over` compositing). Serializes to exactly "RGB565" | "ARGB8888".
+/// `over` compositing). Serializes to exactly "RGB565" | "ARGB8888". This one is
+/// genuinely internal (no app author registers a raw buffer), so it has no
+/// public-header twin to unify.
 enum class BufferFormat { Rgb565, Argb8888 };
 
-/// Input mode requested at `overlay.acquire` (cube-proto request.rs
-/// `OverlayInputMode`). `None` = purely visual (input keeps flowing to the
-/// focused base app); `Modal` = grab non-reserved controller input to the
-/// overlay owner while shown (§5.7.1). Serializes to "none" | "modal".
-enum class OverlayInputMode { None, Modal };
-
-/// Transition kind on a focus change (cube-proto request.rs `TransitionKind`).
-/// Serializes to "cut" | "crossfade".
-enum class TransitionKind { Cut, Crossfade };
-
-/// Animated transition carried on `launch` / `focus` (cube-proto request.rs
-/// `TransitionSpec`). `duration_ms` is omitted on the wire when unset (daemon
-/// default; `0` ≡ cut). Only `kind` and `duration_ms` exist (deny_unknown_fields).
-struct TransitionSpec {
-    TransitionKind kind{TransitionKind::Cut};
-    std::optional<std::uint32_t> duration_ms{};
-};
+// The single public overlay/transition types, reachable unqualified inside the
+// control layer and as `cube::detail::<T>` from tests that predate R6.3.
+using cube::OverlayInputMode;
+using cube::TransitionKind;
+using cube::TransitionSpec;
 
 // ── Decoded inbound messages ────────────────────────────────────────────────
 // cubed sends two kinds of message on the control connection: responses to

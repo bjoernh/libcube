@@ -179,7 +179,8 @@ int SdlBackend::run(CubeApp& app) {
         }
 
         const int fps = app.getFps();
-        const auto period = std::chrono::milliseconds{1000 / std::max(1, fps)};
+        // Nanosecond period so 60 fps is 60, not 1000/60 = 16 ms ⇒ 62.5 (R6.7).
+        const auto period = std::chrono::nanoseconds{1'000'000'000 / std::max(1, fps)};
         const auto elapsed = std::chrono::steady_clock::now() - frame_start;
         if (elapsed < period) {
             std::this_thread::sleep_for(period - elapsed);

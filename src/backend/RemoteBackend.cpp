@@ -98,18 +98,23 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
     while (true) {
         auto inbound = client.receive();
         if (!inbound.has_value()) {
+            client.notifyConnectionClosed();  // wake any in-flight request() (R6.1)
             const std::lock_guard<std::mutex> lock(shared.mutex);
             shared.shutdown = true;
             shared.cv.notify_all();
             return;
         }
+        if (auto* resp = std::get_if<WireResponse>(&*inbound)) {
+            // Steady-state responses (launch/focus from the render thread) are
+            // handed back to the blocked request(); still counts as liveness.
+            client.deliverResponse(std::move(*resp));
+            const std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.lastRemoteEvent = steady_clock::now();
+            shared.cv.notify_all();
+            continue;
+        }
         const std::lock_guard<std::mutex> lock(shared.mutex);
         shared.lastRemoteEvent = steady_clock::now();
-
-        if (std::holds_alternative<WireResponse>(*inbound)) {
-            shared.cv.notify_all();
-            continue;  // client.stats acks etc.; liveness already bumped
-        }
         const auto& ev = std::get<WireEvent>(*inbound);
 
         if (std::holds_alternative<EvPresentDisplayed>(ev)) {
@@ -235,6 +240,9 @@ int RemoteBackend::run(CubeApp& app) {
     shared.lastRemoteEvent = steady_clock::now();
 
     std::string self_name{app.name()};
+    // From here the I/O thread is the sole admin-socket reader; steady-state
+    // request() calls block on the condvar and are serviced by ioLoop (R6.1).
+    client.enableAsyncMode();
     std::thread io([&] { ioLoop(client, shared, *frontend.paramStore(), self_name); });
     std::thread watchdog([&] { watchdogLoop(shared); });
     std::thread stats([&] { statsLoop(client, shared, self_name); });

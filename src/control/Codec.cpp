@@ -21,8 +21,10 @@ using nlohmann::json;
 }
 
 /// Wire token for a transition kind (cube-proto request.rs TransitionKind).
-[[nodiscard]] const char* transitionKindToken(TransitionKind k) {
-    return k == TransitionKind::Crossfade ? "crossfade" : "cut";
+/// Delegates to the public single-source-of-truth mapping (R6.3) so the codec
+/// and the app-facing helper can never disagree on a token.
+[[nodiscard]] std::string_view transitionKindToken(TransitionKind k) {
+    return cube::transitionKindToWire(k);
 }
 
 /// Decode a cube-proto ParamValue object: {"type":"float","value":0.5}.
@@ -204,8 +206,8 @@ std::string encodeOverlayRelease(std::uint64_t id, std::uint32_t layer) {
 namespace {
 [[nodiscard]] json transitionObject(const TransitionSpec& t) {
     json spec{{"kind", transitionKindToken(t.kind)}};
-    if (t.duration_ms.has_value()) {
-        spec["duration_ms"] = *t.duration_ms;
+    if (t.durationMs.has_value()) {
+        spec["duration_ms"] = *t.durationMs;
     }
     return spec;
 }

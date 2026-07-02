@@ -34,6 +34,8 @@ if(UNIX AND NOT APPLE)
         integration/FrameSocket_test.cpp
         integration/RemoteBackend_test.cpp
         integration/ClientOverlay_test.cpp
+        integration/OverlayClient_test.cpp
+        integration/RealCubedOverlay_test.cpp
         integration/ImuIio_test.cpp
     )
 endif()
@@ -46,6 +48,23 @@ add_executable(cube_unit_tests ${LIBCUBE_TEST_SOURCES})
 set_source_files_properties(integration/CubedProtocol_test.cpp PROPERTIES
     COMPILE_DEFINITIONS
         "CUBED_DEFAULT_BIN=\"${CMAKE_SOURCE_DIR}/../cube/target/debug/cubed\"")
+
+# RealCubedOverlay_test (W3.5) spawns the real cubed binary to prove the overlay
+# + transition protocol round-trips. In the meta-repo the core daemon is the
+# sibling `../core`; $CUBE_CUBED_BIN overrides at runtime for other layouts.
+set_source_files_properties(integration/RealCubedOverlay_test.cpp PROPERTIES
+    COMPILE_DEFINITIONS
+        "CUBED_DEFAULT_BIN=\"${CMAKE_SOURCE_DIR}/../core/target/debug/cubed\"")
+
+# Codec_test consumes cube-proto's golden wire fixtures (R4.3/R7.1) when the
+# sibling core repo is present; the fixture assertions self-skip otherwise. Only
+# bake the definition when the directory actually exists so a standalone libcube
+# checkout still compiles cleanly.
+set(LIBCUBE_WIRE_FIXTURES_DIR "${CMAKE_SOURCE_DIR}/../core/crates/cube-proto/tests/fixtures/wire")
+if(EXISTS "${LIBCUBE_WIRE_FIXTURES_DIR}")
+    set_source_files_properties(unit/Codec_test.cpp PROPERTIES
+        COMPILE_DEFINITIONS "CUBE_WIRE_FIXTURES_DIR=\"${LIBCUBE_WIRE_FIXTURES_DIR}\"")
+endif()
 target_link_libraries(cube_unit_tests
     PRIVATE
         cube::cube

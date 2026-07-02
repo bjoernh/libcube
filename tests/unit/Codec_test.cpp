@@ -1,9 +1,15 @@
 #include "control/Codec.h"
 
+#include <cube/Overlay.h>
+
 #include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <fstream>
+#include <optional>
+#include <string>
 #include <variant>
 
 namespace {
@@ -266,5 +272,156 @@ TEST(Codec, decodeGarbageReturnsNullopt) {
     EXPECT_FALSE(codec::decode("[]").has_value());
     EXPECT_FALSE(codec::decode("{}").has_value());
 }
+
+// ── Compositor request encoders (R6.8: previously zero coverage) ─────────────
+
+using cube::TransitionKind;
+using cube::TransitionSpec;
+using cube::detail::OverlayInputMode;
+
+TEST(Codec, transitionKindWireTokensCoverAllSixKinds) {
+    // The public single-source-of-truth mapping must match cube-proto request.rs
+    // TransitionKind snake_case tokens exactly (R6.3).
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::Cut), "cut");
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::Crossfade), "crossfade");
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::Dissolve), "dissolve");
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::DipToBlack), "dip_to_black");
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::ParticleDissolve), "particle_dissolve");
+    EXPECT_EQ(cube::transitionKindToWire(TransitionKind::Push), "push");
+}
+
+TEST(Codec, encodeLaunchWithoutTransitionOmitsField) {
+    const json j = json::parse(codec::encodeLaunch(31, "pixelflow"));
+    EXPECT_EQ(j.at("cmd"), "launch");
+    EXPECT_EQ(j.at("app"), "pixelflow");
+    EXPECT_FALSE(j.contains("transition"));  // absent ⇒ daemon default
+}
+
+TEST(Codec, encodeFocusWithoutTransitionOmitsField) {
+    const json j = json::parse(codec::encodeFocus(30, "snake"));
+    EXPECT_EQ(j.at("cmd"), "focus");
+    EXPECT_EQ(j.at("app"), "snake");
+    EXPECT_FALSE(j.contains("transition"));
+}
+
+TEST(Codec, encodeTransitionOmitsDurationWhenUnset) {
+    // TransitionSpec with no durationMs must not emit a duration_ms key
+    // (cube-proto skip_serializing_if) — matches transition_on_launch.json.
+    const json j = json::parse(codec::encodeLaunch(31, "pixelflow", TransitionSpec{}));
+    ASSERT_TRUE(j.contains("transition"));
+    EXPECT_EQ(j.at("transition").at("kind"), "cut");
+    EXPECT_FALSE(j.at("transition").contains("duration_ms"));
+}
+
+TEST(Codec, encodeTransitionCarriesKindAndDuration) {
+    const json j = json::parse(
+        codec::encodeFocus(30, "snake", TransitionSpec{TransitionKind::Crossfade, 250U}));
+    ASSERT_TRUE(j.contains("transition"));
+    EXPECT_EQ(j.at("transition").at("kind"), "crossfade");
+    EXPECT_EQ(j.at("transition").at("duration_ms"), 250U);
+}
+
+TEST(Codec, encodeOverlayAcquireMatchesFixtureShape) {
+    // overlay_acquire.json: {"cmd":"overlay.acquire","id":40,"input":"modal","z":1}
+    const json j =
+        json::parse(codec::encodeOverlayAcquire(40, /*z=*/1, OverlayInputMode::Modal));
+    EXPECT_EQ(j.at("cmd"), "overlay.acquire");
+    EXPECT_EQ(j.at("id"), 40U);
+    EXPECT_EQ(j.at("input"), "modal");
+    EXPECT_EQ(j.at("z"), 1);
+}
+
+TEST(Codec, encodeOverlayAcquireOmitsOptionalFields) {
+    const json j = json::parse(codec::encodeOverlayAcquire(40, std::nullopt, std::nullopt));
+    EXPECT_FALSE(j.contains("z"));      // daemon default z=1
+    EXPECT_FALSE(j.contains("input"));  // daemon default input="none"
+}
+
+TEST(Codec, encodeOverlayReleaseMatchesFixtureShape) {
+    const json j = json::parse(codec::encodeOverlayRelease(42, 7));
+    EXPECT_EQ(j.at("cmd"), "overlay.release");
+    EXPECT_EQ(j.at("id"), 42U);
+    EXPECT_EQ(j.at("layer"), 7U);
+}
+
+TEST(Codec, encodeBufferRegisterArgb8888Token) {
+    const json j = json::parse(codec::encodeBufferRegister(
+        4, 7, 384, 64, 1536, 98304, cube::detail::BufferFormat::Argb8888));
+    EXPECT_EQ(j.at("format"), "ARGB8888");  // overlay layers use real alpha
+}
+
+// ── Golden wire fixtures (R4.3/R7.1): the cross-SDK contract artifact ────────
+// The core repo's cube-proto writes canonical JSON to tests/fixtures/wire/*.json.
+// libcube's encoders must reproduce those shapes byte-for-byte (semantically —
+// key order aside) or the SDKs have drifted from the daemon. The directory is
+// baked in by CMake; when it is absent (e.g. a standalone libcube checkout) the
+// fixture assertions self-skip rather than fail.
+#ifdef CUBE_WIRE_FIXTURES_DIR
+namespace {
+[[nodiscard]] std::optional<json> loadFixture(const std::string& name) {
+    std::ifstream f{std::string{CUBE_WIRE_FIXTURES_DIR} + "/" + name};
+    if (!f) {
+        return std::nullopt;
+    }
+    json j = json::parse(f, nullptr, false);
+    return j.is_discarded() ? std::nullopt : std::optional<json>{std::move(j)};
+}
+}  // namespace
+
+TEST(CodecFixtures, transitionOnFocusMatchesGolden) {
+    const auto fx = loadFixture("transition_on_focus.json");
+    if (!fx.has_value()) {
+        GTEST_SKIP() << "wire fixtures not present";
+    }
+    const std::uint32_t id = fx->at("id").get<std::uint32_t>();
+    const std::uint32_t dur = fx->at("transition").at("duration_ms").get<std::uint32_t>();
+    const json got = json::parse(codec::encodeFocus(
+        id, fx->at("app").get<std::string>(), TransitionSpec{TransitionKind::Crossfade, dur}));
+    EXPECT_EQ(got, *fx) << "libcube focus+transition encoding drifted from cube-proto golden";
+}
+
+TEST(CodecFixtures, transitionOnLaunchMatchesGolden) {
+    const auto fx = loadFixture("transition_on_launch.json");
+    if (!fx.has_value()) {
+        GTEST_SKIP() << "wire fixtures not present";
+    }
+    const std::uint32_t id = fx->at("id").get<std::uint32_t>();
+    const json got = json::parse(
+        codec::encodeLaunch(id, fx->at("app").get<std::string>(), TransitionSpec{}));
+    EXPECT_EQ(got, *fx) << "libcube launch+transition encoding drifted from cube-proto golden";
+}
+
+TEST(CodecFixtures, overlayAcquireMatchesGolden) {
+    const auto fx = loadFixture("overlay_acquire.json");
+    if (!fx.has_value()) {
+        GTEST_SKIP() << "wire fixtures not present";
+    }
+    const json got = json::parse(codec::encodeOverlayAcquire(
+        fx->at("id").get<std::uint32_t>(), fx->at("z").get<std::int32_t>(),
+        OverlayInputMode::Modal));
+    EXPECT_EQ(got, *fx);
+}
+
+TEST(CodecFixtures, overlayReleaseMatchesGolden) {
+    const auto fx = loadFixture("overlay_release.json");
+    if (!fx.has_value()) {
+        GTEST_SKIP() << "wire fixtures not present";
+    }
+    const json got = json::parse(codec::encodeOverlayRelease(
+        fx->at("id").get<std::uint32_t>(), fx->at("layer").get<std::uint32_t>()));
+    EXPECT_EQ(got, *fx);
+}
+
+TEST(CodecFixtures, presentWithLayerMatchesGolden) {
+    const auto fx = loadFixture("present_with_layer.json");
+    if (!fx.has_value()) {
+        GTEST_SKIP() << "wire fixtures not present";
+    }
+    const json got = json::parse(codec::encodePresent(
+        fx->at("id").get<std::uint32_t>(), fx->at("seq").get<std::uint64_t>(),
+        fx->at("buffer_id").get<std::uint32_t>(), fx->at("layer").get<std::uint32_t>()));
+    EXPECT_EQ(got, *fx);
+}
+#endif  // CUBE_WIRE_FIXTURES_DIR
 
 }  // namespace

@@ -2,6 +2,7 @@
 
 #include "control/BufferPool.h"
 #include "control/ControlPlaneClient.h"
+#include "control/OverlayRegistry.h"
 #include "control/SeqpacketConn.h"
 #include "control/Journal.h"
 #include "frontend/Frontend.h"
@@ -101,12 +102,27 @@ void applyInputCode(std::string_view code, std::int32_t value, unsigned player =
 bool handleEvent(const WireEvent& ev, Shared& shared, ParamStore& store,
                  const std::string& self_name) {
     if (const auto* rel = std::get_if<EvBufferRelease>(&ev)) {
-            const std::lock_guard<std::mutex> lock(shared.mutex);
-            const int slot = shared.pool->slotForBufferId(rel->buffer_id);
-            if (slot >= 0) {
-                shared.pool->setState(static_cast<std::size_t>(slot), BufferState::free);
-                shared.cv.notify_all();
+            // R6.5: route the release by buffer-id namespace. Overlay buffers
+            // live in the SDK-owned high namespace; freeing one must NEVER touch
+            // the base BufferPool (that would poison a base slot). Base ids go to
+            // the pool; overlay ids go to the overlay registry so an OverlaySession
+            // can recycle the buffer.
+            if (isOverlayBufferId(rel->buffer_id)) {
+                globalOverlayRegistry().markBufferFree(rel->buffer_id);
+            } else {
+                const std::lock_guard<std::mutex> lock(shared.mutex);
+                const int slot = shared.pool->slotForBufferId(rel->buffer_id);
+                if (slot >= 0) {
+                    shared.pool->setState(static_cast<std::size_t>(slot), BufferState::free);
+                    shared.cv.notify_all();
+                }
             }
+        } else if (const auto* dm = std::get_if<EvOverlayDismissed>(&ev)) {
+            // R6.2: cubed took an overlay layer away (focus loss, blank, …).
+            // Record it in the overlay registry so the owning OverlaySession /
+            // cube::Overlay handle sees dismissed()==true and stops presenting.
+            globalOverlayRegistry().markDismissed(
+                dm->layer, overlayDismissReasonFromWire(dm->reason));
         } else if (const auto* pc = std::get_if<EvParamChanged>(&ev)) {
             store.set(pc->key, pc->value);
         } else if (const auto* psc = std::get_if<EvParamsChanged>(&ev)) {
@@ -202,13 +218,17 @@ void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
     while (true) {
         auto inbound = client.receive();
         if (!inbound.has_value()) {
+            client.notifyConnectionClosed();  // wake any in-flight request() (R6.1)
             const std::lock_guard<std::mutex> lock(shared.mutex);
             shared.shutdown = true;
             shared.cv.notify_all();
             return;
         }
-        if (std::holds_alternative<WireResponse>(*inbound)) {
-            continue;  // no outstanding synchronous requests after setup
+        if (auto* resp = std::get_if<WireResponse>(&*inbound)) {
+            // Steady-state responses (overlay.acquire/release, launch, focus from
+            // the render thread) are handed back to the blocked request() (R6.1).
+            client.deliverResponse(std::move(*resp));
+            continue;
         }
         if (handleEvent(std::get<WireEvent>(*inbound), shared, store, self_name)) {
             return;
@@ -264,6 +284,9 @@ int LocalBackend::run(CubeApp& app) {
     shared.pool = &pool;
 
     std::string self_name{app.name()};
+    // From here the I/O thread is the sole socket reader; steady-state request()
+    // calls block on the condvar and are serviced by ioLoop (R6.1).
+    client.enableAsyncMode();
     std::thread io([&] { ioLoop(client, shared, *frontend.paramStore(), self_name); });
 
     int exit_code = 0;
@@ -323,8 +346,11 @@ int LocalBackend::run(CubeApp& app) {
         // app's frame period makes animation speed track getFps() regardless of
         // release cadence; when the cube cannot keep up, `elapsed` already
         // exceeds `period` and no sleep is added (back-pressure dominates).
+        // Nanosecond period so the cadence is exact: integer-millisecond
+        // rounding turned 60 fps into 1000/60 = 16 ms ⇒ 62.5 fps (R6.7). The
+        // steady_clock tick is sub-ms, so subtracting an ns period paces true.
         const auto period =
-            std::chrono::milliseconds{1000 / std::max(1, app.getFps())};
+            std::chrono::nanoseconds{1'000'000'000 / std::max(1, app.getFps())};
         const auto elapsed = std::chrono::steady_clock::now() - frame_start;
         if (elapsed < period) {
             std::this_thread::sleep_for(period - elapsed);

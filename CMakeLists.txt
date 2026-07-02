@@ -108,6 +108,8 @@ if(UNIX AND NOT APPLE)
     target_sources(cube PRIVATE
         src/control/SeqpacketConn.cpp
         src/control/BufferPool.cpp
+        src/control/OverlayRegistry.cpp
+        src/control/OverlayHandle.cpp
         src/backend/LocalBackend.cpp
         src/sensors/Imu.cpp
     )
