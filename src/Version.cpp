@@ -3,7 +3,7 @@
 namespace cube {
 
 Version libraryVersion() noexcept {
-    return Version{2, 2, 3};
+    return Version{3, 0, 0};
 }
 
 }  // namespace cube

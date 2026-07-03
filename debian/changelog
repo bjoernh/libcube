@@ -1,3 +1,16 @@
+libcube (3.0.0) unstable; urgency=medium
+
+  * Compositor client SDK (SDS v7): client overlay + transition API —
+    acquire / present-layer / release, overlay.dismissed handling, and modal
+    input grab, over the compositor's layer model. Additive to the existing
+    CubeApp surface.
+  * overlay: OverlayDismissReason vocabulary with an Unknown catch-all for
+    forward-compatible cross-SDK symmetry (LEDCube/cube#33).
+  * Feature release; ABI is backward-compatible (additive symbols only) so the
+    runtime package stays libcube2 (SOVERSION 2).
+
+ -- Björn Hauffe <oss@64b.de>  Fri, 03 Jul 2026 17:48:40 +0200
+
 libcube (2.2.3) unstable; urgency=medium
 
   * backend(local): pace the production render loop to the app's fps (parity
