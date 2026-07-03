@@ -1,3 +1,17 @@
+libcube (2.2.3) unstable; urgency=medium
+
+  * backend(local): pace the production render loop to the app's fps (parity
+    with SdlBackend). The on-cube path was previously paced *only* by
+    buffer-release back-pressure, which is not a stable cadence across a focus
+    handoff — cubed's latest-frame-wins ledger Replaced-releases a burst of
+    frames right after focus is gained, so a per-frame libcube animation
+    fast-forwarded for ~1-2 s until back-pressure settled. The loop now sleeps
+    out the remainder of the app's frame period, so animation speed tracks
+    getFps(); triple-buffer back-pressure still dominates when the cube cannot
+    keep up.
+
+ -- Björn Hauffe <oss@64b.de>  Fri, 26 Jun 2026 12:35:07 +0200
+
 libcube (2.2.2) unstable; urgency=medium
 
   * release: integrate the gamepad-mapping input work (per-player InputState,

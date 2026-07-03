@@ -2,6 +2,8 @@
 
 #include "ParamStore.h"
 
+#include <cube/Overlay.h>
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -9,6 +11,26 @@
 #include <variant>
 
 namespace cube::detail {
+
+// ── Compositor wire enums (SDS v7 §5.13, §6.1) ──────────────────────────────
+// R6.3: there is ONE set of overlay/transition public types — the app-facing
+// copies in <cube/Overlay.h>. The private control layer speaks the wire through
+// those same types (aliased into `detail` below so existing qualified names such
+// as `cube::detail::TransitionSpec` keep resolving); there is no duplicate enum
+// set to drift out of sync.
+
+/// Pixel format for a registered buffer (cube-proto value.rs `Format`). Base/app
+/// layers are RGB565 (no alpha); overlay layers are ARGB8888 (real alpha for
+/// `over` compositing). Serializes to exactly "RGB565" | "ARGB8888". This one is
+/// genuinely internal (no app author registers a raw buffer), so it has no
+/// public-header twin to unify.
+enum class BufferFormat { Rgb565, Argb8888 };
+
+// The single public overlay/transition types, reachable unqualified inside the
+// control layer and as `cube::detail::<T>` from tests that predate R6.3.
+using cube::OverlayInputMode;
+using cube::TransitionKind;
+using cube::TransitionSpec;
 
 // ── Decoded inbound messages ────────────────────────────────────────────────
 // cubed sends two kinds of message on the control connection: responses to
@@ -102,6 +124,14 @@ struct EvFrameStreamBound {
     std::uint32_t expected_payload_bytes{0};
     std::string mtu_hint;
 };
+/// A client overlay is no longer composed (cube-proto event.rs
+/// `Event::OverlayDismissed`, SDS v7 §5.13/§6.1). On receipt the owner MUST stop
+/// presenting into `layer`. `reason` is the snake_case wire token — one of
+/// "released" | "focus_lost" | "blanked".
+struct EvOverlayDismissed {
+    std::uint32_t layer{0};
+    std::string reason;
+};
 /// Any event we don't model explicitly.
 struct EvUnknown {
     std::string name;
@@ -111,7 +141,7 @@ using WireEvent =
     std::variant<EvPresentDisplayed, EvBufferRelease, EvParamChanged, EvParamsChanged,
                  EvInputEvent, EvInputSnapshot, EvInputDropped, EvInputDeviceState,
                  EvInputPlayerConnected, EvInputPlayerDisconnected, EvPowerState, EvAppStopped,
-                 EvFrameStreamBound, EvUnknown>;
+                 EvFrameStreamBound, EvOverlayDismissed, EvUnknown>;
 
 /// A decoded inbound message is either a response or an event.
 using Inbound = std::variant<WireResponse, WireEvent>;

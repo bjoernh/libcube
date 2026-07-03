@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(libcube
-    VERSION 2.2.2
+    VERSION 2.2.3
     DESCRIPTION "Cube 2.0 application library"
     LANGUAGES CXX
 )
@@ -108,6 +108,8 @@ if(UNIX AND NOT APPLE)
     target_sources(cube PRIVATE
         src/control/SeqpacketConn.cpp
         src/control/BufferPool.cpp
+        src/control/OverlayRegistry.cpp
+        src/control/OverlayHandle.cpp
         src/backend/LocalBackend.cpp
         src/sensors/Imu.cpp
     )
@@ -121,7 +123,7 @@ add_library(cube::cube ALIAS cube)
 
 set_target_properties(cube PROPERTIES
     SOVERSION 2
-    VERSION   2.2.2
+    VERSION   2.2.3
     POSITION_INDEPENDENT_CODE ON
 )
 
