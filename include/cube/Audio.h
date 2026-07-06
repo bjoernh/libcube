@@ -16,6 +16,11 @@ public:
     [[nodiscard]] std::vector<std::uint8_t> frequencies() const;
     void setBandCount(int bands) noexcept;
 
+    /// The most recently captured mono S16 window (empty if the device is
+    /// unavailable or no audio has arrived yet). Feed this straight into
+    /// `cube::AudioAnalysis::update()` for WLED-style GEQ/beat analysis.
+    [[nodiscard]] std::vector<std::int16_t> samples() const;
+
 private:
     int bands_;
 };

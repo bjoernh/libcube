@@ -60,6 +60,10 @@ public:
         const std::lock_guard<std::mutex> lock(mutex_);
         return detail::frequencyBands(window_, n, sampleRate_);
     }
+    [[nodiscard]] std::vector<std::int16_t> window() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return window_;
+    }
 
 private:
     static constexpr std::uint16_t kWindowSamples = 1024;
@@ -98,6 +102,9 @@ std::uint8_t Microphone::volume() const noexcept { return MicSource::instance().
 std::vector<std::uint8_t> Microphone::frequencies() const {
     return MicSource::instance().bands(bands_);
 }
+// Reads the global MicSource, not `this`, but is public instance API.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+std::vector<std::int16_t> Microphone::samples() const { return MicSource::instance().window(); }
 void Microphone::setBandCount(int bands) noexcept { bands_ = bands; }
 
 }  // namespace cube
