@@ -39,3 +39,4 @@ compile_commands.json
 # Tool state (not project source)
 /.claude/
 /.antigravitycli/
+.cache/

@@ -58,6 +58,7 @@ add_library(cube SHARED
     src/Color.cpp
     src/Font.cpp
     src/Screen.cpp
+    src/Surface2D.cpp
     src/CubeApp.cpp
     src/GameStartMenu.cpp
     src/Params.cpp

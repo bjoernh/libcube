@@ -16,4 +16,5 @@
 #include <cube/Params.h>
 #include <cube/Run.h>
 #include <cube/Screen.h>
+#include <cube/Surface2D.h>
 #include <cube/Version.h>

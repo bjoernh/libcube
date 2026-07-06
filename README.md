@@ -10,6 +10,7 @@ With `libcube`, a single application binary can seamlessly adapt to three comple
 
 *   **Modern C++20 API:** Fully structured drawing surface with virtual CPU-based 3D voxel space maps (`setPixel3D`, `drawLine3D`, `setPixelSmooth3D`) and 2D per-face buffers (`drawLine2D`, `drawCircle2D`, `drawText`).
 *   **Unified Drawing Buffers:** Triple-buffered rendering surface targeting a single 384×64 display canvas mapped to 6 physical 64×64 LED panels.
+*   **Virtual 2D Surfaces (`cube::Surface2D`):** Maps a flat canvas onto the faces — six faces side by side (384×64), or a 256×128 canvas whose rows 0–63 form the seamless horizontal ring around the four side faces (canvas x wraps front→right→back→left with no visible seam) with the top/bottom caps as plain squares or polar-remapped (azimuth×radius) regions. `resolve()` for coordinate math, `blit()` for full-canvas copies.
 *   **Zero-Copy Local Backend:** Inter-process communication using `memfd_create` sealed shared memory passed via `SCM_RIGHTS` ancillary control messages onto `AF_UNIX SOCK_SEQPACKET` sockets, yielding extremely low-overhead page flips.
 *   **Dev-Friendly Remote Backend:** Network-agnostic rendering utilizing high-efficiency, non-blocking UDP datagram streams (port 2017) and SSH-tunnel-forwarded Unix admin control sockets.
 *   **Local Simulation Fallback (`SdlBackend`):** If no system daemon is present, the library boots a local visualizer window and automatically seeds application parameter default values from the local `schema.toml` config using a built-in `tomlplusplus` parser.
