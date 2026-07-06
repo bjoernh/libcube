@@ -3,6 +3,7 @@
 // Cube 2.0 application library — umbrella header (spec §3).
 
 #include <cube/Audio.h>
+#include <cube/AudioAnalysis.h>
 #include <cube/Color.h>
 #include <cube/CubeApp.h>
 #include <cube/Errors.h>

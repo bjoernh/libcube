@@ -3,6 +3,7 @@
 
 #include "sensors/AudioAnalysis.h"
 
+#include <cube/AudioAnalysis.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numbers>
+#include <span>
 #include <vector>
 
 namespace {
@@ -76,6 +78,98 @@ TEST(AudioAnalysis, silenceHasNoSpectralEnergy) {
     for (const auto b : bands) {
         EXPECT_EQ(b, 0);
     }
+}
+
+// ── cube::AudioAnalysis (WLED-compatible feature extractor) ──────────────────
+
+int dominantGeqChannel(const cube::AudioAnalysis& a) {
+    const auto g = a.geq();
+    return static_cast<int>(std::distance(g.begin(), std::max_element(g.begin(), g.end())));
+}
+
+TEST(AudioAnalysisClass, powerOfTwoFftAndGeqWidth) {
+    const cube::AudioAnalysis a(cube::AudioAnalysis::Config{.sampleRate = 44100, .fftSize = 1000});
+    EXPECT_EQ(a.fftSize(), 512);  // rounded down to a power of two
+    EXPECT_EQ(a.geq().size(), 16U);
+    EXPECT_EQ(cube::AudioAnalysis::kGeqChannels, 16);
+}
+
+TEST(AudioAnalysisClass, silenceIsQuiet) {
+    cube::AudioAnalysis a{};
+    a.update(std::vector<std::int16_t>(kWindow, 0));
+    EXPECT_FLOAT_EQ(a.volumeRaw(), 0.0F);
+    EXPECT_FALSE(a.beat());
+    for (const auto v : a.geq()) {
+        EXPECT_EQ(v, 0);
+    }
+}
+
+TEST(AudioAnalysisClass, emptyInputIsSafe) {
+    cube::AudioAnalysis a{};
+    a.update({});  // must not crash; outputs stay silent
+    EXPECT_FLOAT_EQ(a.volumeRaw(), 0.0F);
+    EXPECT_FALSE(a.beat());
+}
+
+TEST(AudioAnalysisClass, fullScaleToneIsLoud) {
+    cube::AudioAnalysis a(cube::AudioAnalysis::Config{.agc = false});
+    a.update(sine(1000.0, kWindow, 1.0));
+    EXPECT_GT(a.volumeRaw(), 100.0F);
+}
+
+TEST(AudioAnalysisClass, louderToneRaisesVolume) {
+    cube::AudioAnalysis quiet(cube::AudioAnalysis::Config{.agc = false});
+    cube::AudioAnalysis loud(cube::AudioAnalysis::Config{.agc = false});
+    quiet.update(sine(1000.0, kWindow, 0.2));
+    loud.update(sine(1000.0, kWindow, 0.9));
+    EXPECT_LT(quiet.volumeRaw(), loud.volumeRaw());
+}
+
+TEST(AudioAnalysisClass, majorPeakTracksTone) {
+    cube::AudioAnalysis a(cube::AudioAnalysis::Config{.agc = false});
+    a.update(sine(1000.0, kWindow, 0.8));
+    EXPECT_NEAR(a.majorPeak(), 1000.0F, 60.0F);  // within ~1 FFT bin (43 Hz)
+    a.update(sine(3000.0, kWindow, 0.8));
+    EXPECT_NEAR(a.majorPeak(), 3000.0F, 60.0F);
+}
+
+TEST(AudioAnalysisClass, dominantChannelRisesWithFrequency) {
+    // Log-spaced channels → a higher tone must dominate a higher-indexed band.
+    cube::AudioAnalysis a(cube::AudioAnalysis::Config{.agc = false});
+    a.update(sine(150.0, kWindow, 0.8));
+    const int lowCh = dominantGeqChannel(a);
+    a.update(sine(1500.0, kWindow, 0.8));
+    const int midCh = dominantGeqChannel(a);
+    a.update(sine(6000.0, kWindow, 0.8));
+    const int highCh = dominantGeqChannel(a);
+    EXPECT_LT(lowCh, midCh);
+    EXPECT_LT(midCh, highCh);
+}
+
+TEST(AudioAnalysisClass, agcLiftsQuietMaterial) {
+    cube::AudioAnalysis a(cube::AudioAnalysis::Config{.agc = true});
+    const auto tone = sine(1000.0, kWindow, 0.05);  // ~ -26 dBFS
+    for (int i = 0; i < 60; ++i) {
+        a.update(tone);
+    }
+    EXPECT_GT(a.volumeRaw(), 0.0F);
+    // Auto-gain should push the smoothed volume well above the raw level.
+    EXPECT_GT(a.volumeSmth(), a.volumeRaw() * 2.0F);
+}
+
+TEST(AudioAnalysisClass, beatIsRefractory) {
+    // Ten consecutive loud frames must not fire ten beats — the cooldown gates.
+    cube::AudioAnalysis a{};
+    const auto loud = sine(80.0, kWindow, 1.0);
+    int beats = 0;
+    for (int i = 0; i < 10; ++i) {
+        a.update(loud);
+        if (a.beat()) {
+            ++beats;
+        }
+    }
+    EXPECT_GE(beats, 1);
+    EXPECT_LE(beats, 3);
 }
 
 }  // namespace

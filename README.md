@@ -18,6 +18,7 @@ With `libcube`, a single application binary can seamlessly adapt to three comple
     *   **IMU (`cube::Imu`):** Directly reads Linux industrial I/O (`/dev/iio:device*`) accelerometers, performing built-in 45° XZ plane coordinate orientation rotation and voxel face-intersection mapping.
     *   **Joystick (`cube::Joystick`):** Latches thread-safe edge detection of system controller buttons (`isHeld`, `justPressed`, `justReleased`) and analog stick axis mappings forwarded over the control plane.
     *   **Microphone (`cube::Microphone`):** Multi-threaded SDL2 capture backend incorporating pure Goertzel frequency band analysis and real-time RMS volume calculations.
+    *   **Audio Analysis (`cube::AudioAnalysis`):** WLED-compatible feature extractor over a mono S16 window — a Hann-windowed radix-2 FFT drives a 16-channel log-spaced graphic-EQ (~43 Hz–10 kHz), raw/smoothed volume, dominant-frequency + magnitude, and a refractory beat flag, with an optional simple auto-gain. Pure DSP (SDL-free, deterministic) so it unit-tests against synthetic waveforms; field names mirror WLED's audioreactive `um_data` for straight bridging.
 
 ---
 
