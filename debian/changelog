@@ -1,3 +1,18 @@
+libcube (3.1.0) unstable; urgency=medium
+
+  * cube::Surface2D — virtual 2D canvas mapped onto the cube faces, for apps
+    that render in 2D (a seamless side-face ring plus the top/bottom caps).
+  * cube::AudioAnalysis — WLED-compatible audio feature extractor (FFT bins,
+    volume, peak detection) for audio-reactive apps.
+  * Microphone::samples() — expose the raw S16 capture window to callers doing
+    their own analysis.
+  * Version bump reconciling the API additions above, which had landed on main
+    after the 3.0.0 release without a changelog entry (so apt still shipped the
+    older 3.0.0 headers). Feature release; ABI backward-compatible (additive
+    symbols only) — runtime package stays libcube2 (SOVERSION 2).
+
+ -- Björn Hauffe <oss@64b.de>  Wed, 22 Jul 2026 00:11:14 +0200
+
 libcube (3.0.0) unstable; urgency=medium
 
   * Compositor client SDK (SDS v7): client overlay + transition API —
