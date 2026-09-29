@@ -1,4 +1,5 @@
-// Port of the legacy CubeTestApp (libmatrixapplication) to the libcube API.
+// Cube test pattern for the libcube API (matches the visuals of the classic
+// matrixserver CubeTestApp).
 //
 // Reproduces the original visuals: a red line sweeping along Z and a blue line
 // sweeping along X on the bottom face (y = 0), plus a centered label on each of

@@ -120,7 +120,7 @@ public:
 
     // Emit input.player_connected {player:1} DURING SETUP — the instant the
     // register reply is sent, before the client has done its buffer.register /
-    // get-all round-trips or spawned its I/O thread. This is the cube#9
+    // get-all round-trips or spawned its I/O thread. This is the 
     // cold-path: cubed re-delivers the focus-gain payload the moment an app's
     // name binds (a supervised launch focuses the app *before* it connects), so
     // the event lands while LocalBackend is still in its synchronous setup loop.
@@ -484,7 +484,7 @@ TEST(LocalBackendIntegration, playerConnectedMarksThatSlotConnected) {
     EXPECT_TRUE(app.sawConnected());  // player_connected{player:1} reached Joystick(1)
 }
 
-// Regression for cube#9 cold-path: a player_connected that arrives DURING SETUP
+// Regression for the cold-path: a player_connected that arrives DURING SETUP
 // (before the I/O thread is spawned) must still reach the app. cubed re-delivers
 // the focus-gain payload the moment a supervised-launched app's name binds —
 // which is while LocalBackend is mid-setup doing buffer.register / get-all. The

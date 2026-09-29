@@ -24,6 +24,23 @@ With `libcube`, a single application binary can seamlessly adapt to three comple
 
 ## Compilation & Installation
 
+### Install from the apt repository (Debian / Raspberry Pi OS, arm64)
+
+The released `libcube2` (runtime) and `libcube-dev` (headers, `cube.pc`) packages are published in the
+LED Cube apt repository. On the cube itself, or any arm64 Debian trixie machine:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.64b.de/matrixserver.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] https://apt.64b.de stable main" \
+  | sudo tee /etc/apt/sources.list.d/led-cube.list
+sudo apt update
+sudo apt install libcube-dev        # pulls in libcube2
+```
+
+The packages are built for **arm64** only. On x86-64 or macOS, build from source (below) and use the
+SDL simulator backend.
+
 ### Requirements
 *   **C++20 Compiler:** GCC 11+ or Clang 13+
 *   **Build System:** CMake 3.20+
@@ -81,7 +98,7 @@ pkg-config --cflags --libs cube
     ```bash
     export CUBE_BACKEND=remote
     export CUBE_HOST=/tmp/cube-admin.sock       # Land target for local SSH tunnel
-    export CUBE_FRAME_HOST=192.168.1.154:2017   # Direct UDP LAN socket to the Pi
+    export CUBE_FRAME_HOST=<cube-ip>:2017   # Direct UDP LAN socket to the Pi
     ./my_app
     ```
 *   **Local Sandbox Run:**
@@ -172,3 +189,13 @@ When `cube::run()` returns, the exit code integrates directly with target proces
 *   **`2` (Frame Transport Failure):** Unrecoverable network or UDP buffer error (typically on the remote backend path).
 *   **`3` (Uncaught Application Exception):** A crash, abort, or uncaught exception inside the application's `loop`, `onStart`, or other lifecycle callback.
 *   **`4` (Internal libcube Bug):** A critical failure inside `libcube`'s own event-loop or socket reactor.
+
+---
+
+## License
+
+libcube is released under the [MIT License](LICENSE). It vendors `nlohmann/json` and `toml++`, both MIT
+(see `third_party/`). Applications you build against libcube are free to use any license.
+
+The canonical repository is hosted on Forgejo (`git.64b.de`); the GitHub repository is a mirror of `main` and tags.
+

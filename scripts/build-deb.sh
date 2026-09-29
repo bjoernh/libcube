@@ -20,7 +20,7 @@ set -euo pipefail
 # device and installs it with dpkg + apt, which pulls in the SDL2/systemd
 # runtime dependencies and refreshes the ldconfig cache.
 
-CUBE_HOST="${CUBE_HOST:-cube@192.168.188.154}"
+CUBE_HOST="${CUBE_HOST:-}"   # e.g. cube@<cube-ip>; required with --deploy
 ARCH_ARG=arm64
 DEPLOY=0
 WITH_DEV=0
@@ -49,13 +49,26 @@ if [[ "${DEPLOY}" == 1 && "${TAG}" != arm64 ]]; then
     exit 1
 fi
 
+if [[ "${DEPLOY}" == 1 && -z "${CUBE_HOST}" ]]; then
+    echo "error: --deploy needs a target: pass --host cube@<cube-ip> or set CUBE_HOST" >&2
+    exit 1
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="cube-build:latest"
 OUT="${REPO_ROOT}/dist/${TAG}"
 mkdir -p "${OUT}"
 
 echo "==> Building toolchain image (native host)"
-docker build -t "${IMAGE}" "${REPO_ROOT}/../docker"
+BUILD_CONTEXT="${CUBE_BUILD_CONTEXT:-${REPO_ROOT}/../docker}"
+if [[ ! -f "${BUILD_CONTEXT}/Dockerfile" ]]; then
+    echo "error: no toolchain Dockerfile at ${BUILD_CONTEXT}." >&2
+    echo "       Set CUBE_BUILD_CONTEXT to a directory with a Debian-trixie build" >&2
+    echo "       Dockerfile, or build natively on a Debian trixie arm64 host with" >&2
+    echo "       'dpkg-buildpackage -us -uc -b' (see debian/control Build-Depends)." >&2
+    exit 1
+fi
+docker build -t "${IMAGE}" "${BUILD_CONTEXT}"
 
 # Ensure persistent ccache directory exists on the host
 mkdir -p "${REPO_ROOT}/.ccache"

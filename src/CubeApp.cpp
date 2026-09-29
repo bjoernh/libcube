@@ -102,7 +102,7 @@ bool CubeApp::isActivePixel3D(int x, int y, int z) const noexcept {
 }
 bool CubeApp::isActivePixel3D(Vec3i p) const noexcept { return isActivePixel3D(p.x, p.y, p.z); }
 
-// 3D-DDA Bresenham (legacy port).
+// 3D-DDA Bresenham.
 void CubeApp::drawLine3D(Vec3i start, Vec3i end, Color c) noexcept {
     Vec3i point = start;
     const Vec3i delta = end - start;

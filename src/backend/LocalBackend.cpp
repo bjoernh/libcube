@@ -74,7 +74,7 @@ constexpr float kAbsNorm = 32767.0F;
 /// and hat→D-pad folding happen upstream in the profile. Unmapped codes (mouse
 /// buttons, system keys, …) are ignored. With CUBE_INPUT_DEBUG set, the decode
 /// outcome (which button/axis, or "ignored") is traced so a raw-axis vs folded-
-/// D-pad mismatch (cube#9) is visible from libcube's side.
+/// D-pad mismatch is visible from libcube's side.
 void applyInputCode(std::string_view code, std::int32_t value, unsigned player = 0) {
     InputState& in = globalInput(player);
     if (const auto btn = btnFromWireName(code)) {
@@ -205,7 +205,7 @@ bool handleEvent(const WireEvent& ev, Shared& shared, ParamStore& store,
 
 /// Drain inbound messages until EOF / app.stopped (for *this* app). Runs on
 /// the I/O thread. First replays any events parked during the synchronous setup
-/// phase (the cube#9 focus-gain payload that cubed re-delivers the moment this
+/// phase (the focus-gain payload that cubed re-delivers the moment this
 /// app's name binds — see ControlPlaneClient::takePendingEvents) so a pad seated
 /// before launch is not lost, then reads live events from the socket.
 void ioLoop(ControlPlaneClient& client, Shared& shared, ParamStore& store,
