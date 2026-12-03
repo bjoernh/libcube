@@ -59,10 +59,10 @@ set_source_files_properties(integration/RealCubedOverlay_test.cpp PROPERTIES
         "CUBED_DEFAULT_BIN=\"${CMAKE_SOURCE_DIR}/../core/target/debug/cubed\"")
 
 # Codec_test consumes cube-proto's golden wire fixtures (R4.3/R7.1) when the
-# sibling core repo is present; the fixture assertions self-skip otherwise. Only
+# sibling cube-proto repo is present; the fixture assertions self-skip otherwise. Only
 # bake the definition when the directory actually exists so a standalone libcube
 # checkout still compiles cleanly.
-set(LIBCUBE_WIRE_FIXTURES_DIR "${CMAKE_SOURCE_DIR}/../core/crates/cube-proto/tests/fixtures/wire")
+set(LIBCUBE_WIRE_FIXTURES_DIR "${CMAKE_SOURCE_DIR}/../cube-proto/crates/cube-proto/tests/fixtures/wire")
 if(EXISTS "${LIBCUBE_WIRE_FIXTURES_DIR}")
     set_source_files_properties(unit/Codec_test.cpp PROPERTIES
         COMPILE_DEFINITIONS "CUBE_WIRE_FIXTURES_DIR=\"${LIBCUBE_WIRE_FIXTURES_DIR}\"")

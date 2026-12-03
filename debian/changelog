@@ -1,3 +1,12 @@
+libcube (3.1.1) unstable; urgency=medium
+
+  * Version metadata fix: the CMake project/library version (and therefore
+    the pkg-config `Version:`) still said 3.0.0; it now matches the package.
+  * Public source release: MIT LICENSE texts for vendored nlohmann/json,
+    reworded provenance comments, standalone build helper script.
+
+ -- Björn Hauffe <oss@64b.de>  Tue, 29 Sep 2026 21:02:57 +0200
+
 libcube (3.1.0) unstable; urgency=medium
 
   * cube::Surface2D — virtual 2D canvas mapped onto the cube faces, for apps

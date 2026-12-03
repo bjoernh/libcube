@@ -47,7 +47,7 @@ TEST(Font, unknownCharFallsBackToMatrixGlyph) {
 }
 
 TEST(Font, digit0GlyphLegacyShape) {
-    // Legacy `char_0` has these 12 on-pixels (Font6px.h lines 17-30).
+    // The classic matrixserver `char_0` glyph has these 12 on-pixels.
     const cube::Bitmap1bpp expected{
         {0,0}, {1,0}, {2,0}, {0,1}, {2,1}, {0,2},
         {2,2}, {0,3}, {2,3}, {0,4}, {1,4}, {2,4},

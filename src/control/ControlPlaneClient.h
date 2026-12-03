@@ -111,7 +111,7 @@ public:
     /// cannot dispatch events itself, so it parks the one-shot ones here for the
     /// I/O thread to replay before it begins reading the socket — otherwise a
     /// focus-gain payload re-delivered the instant the app's name binds (the
-    /// cube#9 cold-path) is lost. Single-reader: call once from the I/O thread
+    /// cold-path) is lost. Single-reader: call once from the I/O thread
     /// after setup completes; leaves the internal buffer empty.
     [[nodiscard]] std::vector<WireEvent> takePendingEvents() noexcept {
         return std::move(pendingEvents_);

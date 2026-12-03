@@ -14,8 +14,8 @@ public:
     using cube::CubeApp::screen;
 };
 
-// Independent transcription of the legacy CubeApplication::setPixel3D
-// priority chain (CubeApplication.cpp:33-50). Each voxel that lands on a face
+// Reference model of the classic matrixserver `CubeApplication::setPixel3D`
+// face-priority rule that libcube stays API-compatible with. Each voxel that lands on a face
 // returns (face_index, face_local_x, face_local_y). Voxels that match no rule
 // return std::nullopt — those are interior voxels with no pixel.
 [[nodiscard]] std::optional<std::tuple<int, int, int>> legacyMap(int x, int y, int z) {

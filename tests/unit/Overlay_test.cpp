@@ -4,7 +4,7 @@
 // The authoritative source is cube-proto's `OverlayDismissReason`
 // (cube/crates/cube-proto/src/event.rs), which gained a `#[serde(other)]`
 // `Unknown` catch-all so an unrecognized reason token decodes rather than
-// hard-failing (LEDCube/cube#33). libcube mirrors that contract: known tokens
+// hard-failing. libcube mirrors that contract: known tokens
 // map to their variant, and any other token maps to `Unknown` — the app
 // contract is identical (stop presenting into the layer) regardless of reason.
 

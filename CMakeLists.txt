@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(libcube
-    VERSION 3.0.0
+    VERSION 3.1.1
     DESCRIPTION "Cube 2.0 application library"
     LANGUAGES CXX
 )
@@ -127,7 +127,7 @@ set_target_properties(cube PROPERTIES
     # symbols, nothing removed or changed) so the ABI is backward-compatible and
     # the runtime package remains libcube2. Marketing version ≠ soname.
     SOVERSION 2
-    VERSION   3.0.0
+    VERSION   3.1.1
     POSITION_INDEPENDENT_CODE ON
 )
 
